@@ -23,7 +23,17 @@ export declare namespace SignClientTypes {
     | "session_authenticate"
     | "proposal_expire"
     | "session_request_expire"
-    | "session_connect";
+    | "session_connect"
+    | "app_signature_mismatch"
+    | "app_signature_required"
+    | "app_signature_domain_changed"
+    | "app_statement_invalid";
+
+  /**
+   * What a wallet sees of an app's metadata: no self-asserted identity (`name`, `url`, `icons`).
+   * Who the app is comes from `Verify.AppVerification` only.
+   */
+  type PeerMetadata = Pick<Metadata, "description" | "redirect" | "verifyUrl">;
 
   interface BaseEventArgs<T = unknown> {
     id: number;
@@ -32,15 +42,15 @@ export declare namespace SignClientTypes {
   }
   interface EventArguments {
     session_proposal: {
-      verifyContext: Verify.Context;
-    } & Omit<BaseEventArgs<ProposalTypes.Struct>, "topic">;
+      verification: Verify.AppVerification;
+    } & Omit<BaseEventArgs<ProposalTypes.WalletStruct>, "topic">;
     session_update: BaseEventArgs<{ namespaces: SessionTypes.Namespaces }>;
     session_extend: Omit<BaseEventArgs, "params">;
     session_ping: Omit<BaseEventArgs, "params">;
     session_delete: Omit<BaseEventArgs, "params">;
     session_expire: { topic: string };
     session_request: {
-      verifyContext: Verify.Context;
+      verification: Verify.AppVerification;
     } & BaseEventArgs<{
       request: { method: string; params: any; expiryTimestamp?: number };
       chainId: string;
@@ -56,12 +66,48 @@ export declare namespace SignClientTypes {
       chainId: string;
     }>;
     session_authenticate: {
-      verifyContext: Verify.Context;
+      verification: Verify.AppVerification;
       transportType?: RelayerTypes.TransportType;
     } & BaseEventArgs<AuthTypes.AuthRequestEventArgs>;
     proposal_expire: { id: number };
     session_request_expire: { id: number };
     session_connect: { session: SessionTypes.Struct };
+    /**
+     * Sign v3, wallet: a proposal or message whose App Signature is for another one. It was
+     * dropped and never shown; a request was answered with an error.
+     */
+    app_signature_mismatch: { topic: string; id?: number; method?: string };
+    /**
+     * Wallet: an unsigned request on a session pinned to `domain`, the first domain that signed on
+     * it. It was dropped and never shown; it was answered with an `app_signature_required` error.
+     */
+    app_signature_required: { topic: string; id?: number; method?: string; domain: string };
+    /**
+     * Wallet: a request signed by `signedBy` on a session pinned to another `domain`. It was
+     * dropped and never shown; it was answered with an `app_signature_domain_changed` error.
+     */
+    app_signature_domain_changed: {
+      topic: string;
+      id?: number;
+      method?: string;
+      domain: string;
+      signedBy: string;
+    };
+    /**
+     * Wallet: a signed proposal or request whose Verify v4 identity statement didn't check out
+     * (`reason`: `statement_missing`, `statement_malformed`, `statement_unknown_key`,
+     * `statement_bad_signature`, `statement_expired`, `statement_domain_mismatch`,
+     * `statement_project_mismatch`, `statement_domain_blocked` or `statement_app_key_mismatch`). It
+     * was delivered, shown as unverified (with any scam warnings). `domain` is the App Signature's
+     * `iss`.
+     */
+    app_statement_invalid: {
+      topic: string;
+      id?: number;
+      method?: string;
+      domain?: string;
+      reason: string;
+    };
   }
 
   type Metadata = CoreTypes.Metadata;
@@ -87,6 +133,13 @@ export declare namespace SignClientTypes {
     core?: ICore;
     metadata?: Metadata;
     signConfig?: SignConfig;
+    /** Sign v3 apps: sign the proposal and every message for Verify v4. */
+    appSignature?: Verify.AppSignatureOptions;
+    /**
+     * Wallets, Verify v4: the identity statement keys to trust, by `kid` (P-256 JWKs), replacing
+     * the built-in list. For local development and tests.
+     */
+    verifyStatementKeys?: Record<string, { kty: string; crv: string; x: string; y: string }>;
   }
 }
 
@@ -138,6 +191,8 @@ export abstract class ISignClient {
   public abstract session: ISession;
   public abstract proposal: IProposal;
   public abstract pendingRequest: IPendingRequest;
+  public abstract readonly appSignature?: Verify.AppSignatureOptions;
+  public abstract readonly verifyStatementKeys?: SignClientTypes.Options["verifyStatementKeys"];
   public abstract auth: IAuth;
   public abstract signConfig?: SignClientTypes.SignConfig;
 
