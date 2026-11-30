@@ -1,5 +1,17 @@
 import { safeJsonParse, safeJsonStringify } from "@walletconnect/safe-json";
-import { decodeAppSignatureClaims, hashPlaintext } from "@walletconnect/utils";
+import {
+  BUILT_IN_VERIFY_STATEMENT_KEYS,
+  decodeAppSignatureClaims,
+  hashPlaintext,
+  isSignedByStatementKey,
+  verifyStatement,
+} from "@walletconnect/utils";
+import type {
+  VerifiedStatement,
+  VerifyStatementContext,
+  VerifyStatementInvalidReason,
+  VerifyStatementKeys,
+} from "@walletconnect/utils";
 import { getDomain } from "tldts";
 import type { ProposalTypes, SignClientTypes, Verify } from "@walletconnect/types";
 
@@ -59,48 +71,98 @@ export function registrableDomain(domain: string): string | undefined {
   return getDomain(domain, { allowPrivateDomains: true }) ?? undefined;
 }
 
+/** What a received statement is checked against, by default: the built-in keys, now. */
+export const statementContext = (
+  keys: VerifyStatementKeys = BUILT_IN_VERIFY_STATEMENT_KEYS,
+): VerifyStatementContext => ({ keys, nowS: Math.floor(Date.now() / 1000) });
+
+/** A verification, with why the statement didn't establish the app's identity if it didn't. */
+export interface CheckedVerification {
+  verification: Verify.AppVerification;
+  statementInvalid?: VerifyStatementInvalidReason;
+}
+
 /**
  * Sign v2: the verification of a message the Relay delivered with `appMetadata`, the same rules
  * as Sign v3's. Undefined when its `appMetadata.appSignature` is for another message: `sub` isn't
  * the hash of `plaintext`, the exact bytes the wallet decrypted (never a re-serialisation, which
- * differs from what apps on other SDKs encrypt). Any other
- * claim, such as a `cth` older POC backends signed, is ignored. Without `appMetadata`, only the
- * legacy attestation's `isScam` counts.
+ * differs from what apps on other SDKs encrypt). Any other claim, such as a `cth` older POC
+ * backends signed, is ignored. Without `appMetadata`, only the legacy attestation's `isScam`
+ * counts.
+ *
+ * The identity (domain, name, business, icon, Business verified) comes only from WalletConnect's
+ * signed statement, `appMetadata.statement`, once it checks out in `ctx` (`@walletconnect/utils`
+ * `verifyStatement`) and the app's JWT is signed by one of its keys: never from the Relay's plain
+ * fields. Otherwise the app is unverified, with `statementInvalid` saying why. Scam warnings, from
+ * the Relay or the statement, only take trust away, so both are kept.
  */
+export function checkAppVerification(
+  appMetadata: Record<string, unknown> | undefined,
+  plaintext: string | undefined,
+  legacyIsScam = false,
+  ctx: VerifyStatementContext = statementContext(),
+): CheckedVerification | undefined {
+  if (!appMetadata || typeof appMetadata !== "object") {
+    return { verification: unverified(legacyIsScam) };
+  }
+  const relaySimilarTo = str(appMetadata.isSimilarTo);
+  const screening: Verify.AppVerification = {
+    ...unverified(legacyIsScam || appMetadata.isScam === true),
+    ...(relaySimilarTo && { isSimilarTo: relaySimilarTo }),
+  };
+  const jwt = str(appMetadata.appSignature);
+  // unsigned: no identity, whatever else the Relay sent
+  if (!jwt) return { verification: screening };
+  const claims = decodeAppSignatureClaims(jwt);
+  const bound = !!claims && plaintext !== undefined && claims.sub === hashPlaintext(plaintext);
+  if (!bound) return undefined;
+
+  const checked = (():
+    | { statement: VerifiedStatement }
+    | { invalid: VerifyStatementInvalidReason } => {
+    if (!claims.iss) return { invalid: "statement_malformed" };
+    const jws = str(appMetadata.statement);
+    if (!jws) return { invalid: "statement_missing" };
+    const result = verifyStatement(jws, claims.iss, ctx);
+    if ("invalid" in result) return result;
+    if (result.statement.blocked) return { invalid: "statement_domain_blocked" };
+    if (!isSignedByStatementKey(jwt, result.statement)) {
+      return { invalid: "statement_app_key_mismatch" };
+    }
+    return result;
+  })();
+  if ("invalid" in checked) return { verification: screening, statementInvalid: checked.invalid };
+
+  const st = checked.statement;
+  const isVerified = st.tier === "verified";
+  // A business name stands for Business verified: never without it.
+  const organizationName = isVerified ? st.organizationName : undefined;
+  const domain = asciiDomain(st.domain);
+  const registrable = domain ? registrableDomain(domain) : undefined;
+  const isSimilarTo = st.isSimilarTo ?? relaySimilarTo;
+  return {
+    verification: {
+      ...screening,
+      isScam: screening.isScam || st.isScam,
+      ...(isSimilarTo && { isSimilarTo }),
+      ...(domain && { domain }),
+      ...(registrable && { registrableDomain: registrable }),
+      ...(st.name && { name: st.name }),
+      ...(st.icon && { icon: st.icon }),
+      ...(organizationName && { organizationName }),
+      isVerified,
+    },
+  };
+}
+
+/** {@link checkAppVerification}'s verification alone. */
 export function appVerification(
   appMetadata: Record<string, unknown> | undefined,
   plaintext: string | undefined,
   legacyIsScam = false,
+  ctx: VerifyStatementContext = statementContext(),
 ): Verify.AppVerification | undefined {
-  if (!appMetadata || typeof appMetadata !== "object") return unverified(legacyIsScam);
-  const isSimilarTo = str(appMetadata.isSimilarTo);
-  const screening: Verify.AppVerification = {
-    ...unverified(legacyIsScam || appMetadata.isScam === true),
-    ...(isSimilarTo && { isSimilarTo }),
-  };
-  const jwt = str(appMetadata.appSignature);
-  // unsigned: no identity, whatever else the Relay sent
-  if (!jwt) return screening;
-  const claims = decodeAppSignatureClaims(jwt);
-  const bound = !!claims && plaintext !== undefined && claims.sub === hashPlaintext(plaintext);
-  if (!bound) return undefined;
-  const origin = str(appMetadata.origin);
-  const name = str(appMetadata.name);
-  const icon = str(appMetadata.icon);
-  const isVerified = appMetadata.isVerified === true;
-  // A business name stands for Business verified: never without it.
-  const organizationName = isVerified ? str(appMetadata.organizationName) : undefined;
-  const domain = origin ? asciiDomain(origin) : undefined;
-  const registrable = domain ? registrableDomain(domain) : undefined;
-  return {
-    ...screening,
-    ...(domain && { domain }),
-    ...(registrable && { registrableDomain: registrable }),
-    ...(name && { name }),
-    ...(icon && { icon }),
-    ...(organizationName && { organizationName }),
-    isVerified,
-  };
+  return checkAppVerification(appMetadata, plaintext, legacyIsScam, ctx)?.verification;
 }
 
 /**

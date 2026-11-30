@@ -27,6 +27,8 @@ export interface V3ClientOptions {
    * call fails; nothing is sent unsigned. Without it, nothing is signed.
    */
   appSignature?: Verify.AppSignatureOptions;
+  /** Verify v4, wallet: the identity statement keys to trust, replacing the built-in list. */
+  verifyStatementKeys?: SignClientTypes.Options["verifyStatementKeys"];
 }
 
 // The SDK's own shapes, as its JSON interface returns them.
@@ -254,6 +256,7 @@ export class V3Client {
       projectId: this.opts.projectId,
       metadata: this.opts.metadata,
       storagePrefix: STORAGE_PREFIX + (this.opts.customStoragePrefix ?? ""),
+      ...(this.opts.verifyStatementKeys && { statementKeys: this.opts.verifyStatementKeys }),
     };
     const kv = this.opts.storage;
     // v2's KeyValueStorage parses the values it returns and turns "/" and "\" in keys into ":".
@@ -439,6 +442,15 @@ export class V3Client {
           ...(e.method != null && { method: e.method }),
           domain: e.domain,
           signedBy: e.signedBy,
+        });
+        break;
+      case "app_statement_invalid":
+        this.dispatch("app_statement_invalid", {
+          topic: e.topic,
+          ...(e.id != null && { id: e.id }),
+          ...(e.method != null && { method: e.method }),
+          ...(e.domain != null && { domain: e.domain }),
+          reason: e.reason,
         });
         break;
       case "session_delete":

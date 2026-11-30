@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { createHash } from "crypto";
+import { createHash, generateKeyPairSync, sign, type KeyObject } from "crypto";
 import { formatJsonRpcRequest } from "@walletconnect/jsonrpc-utils";
 import { safeJsonParse, safeJsonStringify } from "@walletconnect/safe-json";
-import { hashMessage } from "@walletconnect/utils";
+import { hashMessage, jwkThumbprint } from "@walletconnect/utils";
 import { PublishFailedError } from "@walletconnect/core";
 import { SignClient } from "../../src/index.js";
 import { Engine } from "../../src/controllers/engine.js";
@@ -18,11 +18,15 @@ import {
   AppSignatureRefusedError,
   appSignatureRefusal,
   appVerification,
+  asciiDomain,
+  checkAppVerification,
   checkPinnedDomain,
   legacyRecomputes,
   peerMetadata,
+  registrableDomain,
   signV2Request,
   signedDomain,
+  statementContext,
   unverified,
   walletProposal,
   withoutIdentity,
@@ -94,45 +98,156 @@ describe("Verify v4 on Sign v2: what the app signs", () => {
   });
 });
 
+// Verify v4 statements: a test WalletConnect key the wallet trusts, and the app's key.
+const statementKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const appKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const publicJwk = (k: KeyObject) => {
+  const { kty, crv, x, y } = k.export({ format: "jwk" }) as Record<string, string>;
+  return { kty, crv, x, y };
+};
+const TRUSTED = { "test-statement-1": publicJwk(statementKey.publicKey) };
+const enc = (v: object | string) =>
+  Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
+const es256 = (key: KeyObject, header: object, claims: object) => {
+  const input = `${enc(header)}.${enc(claims)}`;
+  const sig = sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
+  return `${input}.${sig.toString("base64url")}`;
+};
+/** An App Signature by the app key. */
+const appJwt = (claims: object, key: KeyObject = appKey.privateKey) =>
+  es256(key, { alg: "ES256", kid: "app-1" }, claims);
+const nowS = () => Math.floor(Date.now() / 1000);
+/** A valid statement's claims for `domain`: Business verified as "App" by "Example Inc.". */
+const statementClaims = (domain: string, over: object = {}) => {
+  const jwk = publicJwk(appKey.publicKey);
+  return {
+    domain,
+    projectId: "c0ffee",
+    keys: [jwkThumbprint(jwk)],
+    jwks: [{ ...jwk, kid: "app-1" }],
+    tier: "verified",
+    name: "App",
+    organizationName: "Example Inc.",
+    icon: "https://i",
+    isScam: false,
+    blocked: false,
+    requireSignatures: false,
+    iat: nowS(),
+    exp: nowS() + 600,
+    ...over,
+  };
+};
+const statementOf = (
+  claims: object,
+  key: KeyObject = statementKey.privateKey,
+  kid = "test-statement-1",
+) => es256(key, { alg: "ES256", typ: "wc-verify-statement+jwt", kid }, claims);
+const ctx = () => statementContext(TRUSTED);
+
 describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
   const plaintext = '{"id":1,"jsonrpc":"2.0","method":"wc_sessionRequest","params":{}}';
-  const signed = (claims: object, md: object = {}) => ({
-    origin: "https://App.Example.com",
-    name: "App",
-    icon: "https://i",
-    isVerified: true,
+  const DOMAIN = "app.example.com";
+  const bound = { iss: DOMAIN, sub: b64u(plaintext) };
+  /** As the Relay delivers it: plain fields that say otherwise, which are ignored. */
+  const signed = (claims: object = bound, md: object = {}) => ({
+    origin: "https://bank.example",
+    name: "Bank",
+    isVerified: false,
+    statement: statementOf(statementClaims(DOMAIN)),
     ...md,
-    appSignature: jwt(claims),
+    appSignature: appJwt(claims),
   });
-  const bound = { sub: b64u(plaintext) };
+  const check = (md: Record<string, unknown> | undefined, legacyIsScam = false) =>
+    checkAppVerification(md, plaintext, legacyIsScam, ctx());
 
-  it("takes identity from appMetadata once sub checks out", () => {
-    expect(appVerification(signed(bound), plaintext)).toEqual({
-      domain: "app.example.com",
+  it("takes the identity only from a valid statement", () => {
+    expect(check(signed())).toEqual({
+      verification: {
+        domain: DOMAIN,
+        registrableDomain: "example.com",
+        name: "App",
+        icon: "https://i",
+        organizationName: "Example Inc.",
+        isVerified: true,
+        isScam: false,
+      },
+    });
+    // Domain verified: the domain only, never a business name.
+    const domainOnly = statementOf(
+      statementClaims(DOMAIN, { tier: "domain_verified", name: undefined, icon: undefined }),
+    );
+    expect(check(signed(bound, { statement: domainOnly }))?.verification).toEqual({
+      domain: DOMAIN,
       registrableDomain: "example.com",
-      name: "App",
-      icon: "https://i",
-      isVerified: true,
+      isVerified: false,
       isScam: false,
     });
   });
 
-  it("names the reviewed business only for Business verified", () => {
-    const business = { organizationName: "Example Inc." };
-    expect(appVerification(signed(bound, business), plaintext)?.organizationName).toBe(
-      "Example Inc.",
+  it("keeps scam warnings from the Relay or the statement", () => {
+    const relayWarns = check(signed(bound, { isScam: true, isSimilarTo: "app.exarnple.com" }));
+    expect(relayWarns?.verification).toMatchObject({
+      isVerified: true,
+      isScam: true,
+      isSimilarTo: "app.exarnple.com",
+    });
+    const flagged = statementOf(statementClaims(DOMAIN, { isScam: true }));
+    expect(check(signed(bound, { statement: flagged }))?.verification.isScam).toBe(true);
+  });
+
+  it("shows Default, with the Relay's warnings, when the statement doesn't check out", () => {
+    const warnings = { isScam: true, isSimilarTo: "bank.example" };
+    const reason = (md: object, claims: object = bound) => {
+      const checked = check(signed(claims, { ...warnings, ...md }));
+      expect(checked?.verification).toEqual({ isVerified: false, ...warnings });
+      return checked?.statementInvalid;
+    };
+    expect(reason({ statement: undefined })).toBe("statement_missing");
+    expect(reason({ statement: "garbage" })).toBe("statement_malformed");
+    // a tampered field: the Relay changed the name inside it
+    const [h, , sig] = statementOf(statementClaims(DOMAIN)).split(".");
+    const tampered = [h, enc(statementClaims(DOMAIN, { name: "Bank" })), sig].join(".");
+    expect(reason({ statement: tampered })).toBe("statement_bad_signature");
+    // signed by a key the wallet doesn't trust, under a trusted kid or another one
+    const other = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+    expect(reason({ statement: statementOf(statementClaims(DOMAIN), other) })).toBe(
+      "statement_bad_signature",
     );
-    const notVerified = appVerification(
-      signed(bound, { ...business, isVerified: false }),
+    expect(reason({ statement: statementOf(statementClaims(DOMAIN), other, "other") })).toBe(
+      "statement_unknown_key",
+    );
+    // expired, beyond the 60 s of skew
+    const expired = statementClaims(DOMAIN, { exp: nowS() - 61 });
+    expect(reason({ statement: statementOf(expired) })).toBe("statement_expired");
+    // for another domain than the JWT's iss
+    expect(reason({ statement: statementOf(statementClaims("other.example.com")) })).toBe(
+      "statement_domain_mismatch",
+    );
+    expect(reason({ statement: statementOf(statementClaims(DOMAIN, { blocked: true })) })).toBe(
+      "statement_domain_blocked",
+    );
+    // the app's JWT signed by a key the statement doesn't list: sub still checks out
+    const stranger = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+    const checked = checkAppVerification(
+      { ...signed(), ...warnings, appSignature: appJwt(bound, stranger) },
       plaintext,
+      false,
+      ctx(),
     );
-    expect(notVerified?.organizationName).toBeUndefined();
+    expect(checked).toEqual({
+      verification: { isVerified: false, ...warnings },
+      statementInvalid: "statement_app_key_mismatch",
+    });
+    // the built-in list doesn't trust the test key
+    expect(checkAppVerification(signed(), plaintext)?.statementInvalid).toBe(
+      "statement_unknown_key",
+    );
   });
 
   it("gives the domain in ASCII, never Unicode, with its registrable domain", () => {
     const of = (origin: string) => {
-      const v = appVerification(signed(bound, { origin }), plaintext);
-      return { domain: v?.domain, registrableDomain: v?.registrableDomain };
+      const domain = asciiDomain(origin);
+      return { domain, registrableDomain: domain ? registrableDomain(domain) : undefined };
     };
     // a Cyrillic look-alike of uniswap.org comes out as punycode
     expect(of("https://app.unisw\u0430p.org")).toEqual({
@@ -153,18 +268,16 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
       registrableDomain: undefined,
     });
     expect(of("https://co.uk")).toEqual({ domain: "co.uk", registrableDomain: undefined });
-    // a bare host, as an older Relay might send
     expect(of("app.example.com").domain).toBe("app.example.com");
   });
 
   it("ignores a cth older backends still sign", () => {
-    expect(appVerification(signed({ ...bound, cth: b64u("anything") }), plaintext)?.domain).toBe(
-      "app.example.com",
-    );
+    expect(check(signed({ ...bound, cth: b64u("anything") }))?.verification.domain).toBe(DOMAIN);
   });
 
   it("drops a message whose signature is for another one", () => {
-    expect(appVerification(signed({ ...bound, sub: b64u("other") }), plaintext)).toBe(undefined);
+    expect(check(signed({ ...bound, sub: b64u("other") }))).toBe(undefined);
+    expect(check({ appSignature: "not a jwt" })).toBe(undefined);
     expect(appVerification({ appSignature: "not a jwt" }, plaintext)).toBe(undefined);
     expect(APP_SIGNATURE_MISMATCH).toEqual({ code: -32600, message: "app_signature_mismatch" });
   });
@@ -172,7 +285,13 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
   it("keeps only screening when unsigned, or without appMetadata", () => {
     expect(
       appVerification(
-        { origin: "https://evil.example", name: "Bank", isScam: true, isSimilarTo: "bank.example" },
+        {
+          origin: "https://evil.example",
+          name: "Bank",
+          isScam: true,
+          isSimilarTo: "bank.example",
+          statement: statementOf(statementClaims("evil.example")),
+        },
         plaintext,
       ),
     ).toEqual({ isVerified: false, isScam: true, isSimilarTo: "bank.example" });
@@ -196,9 +315,10 @@ describe("Verify v4 on Sign v2: a wallet hashes the bytes it decrypted", () => {
     const client: any = {
       logger,
       signConfig: { disableRequestQueue: true },
+      verifyStatementKeys: TRUSTED,
       auth: { authKeys: { keys: [] } },
       events: { emit: vi.fn() },
-      session: { get: () => ({ peer: { metadata: {} } }) },
+      session: { get: () => ({ peer: { metadata: {} } }), update: vi.fn() },
       core: {
         crypto: { getPayloadType: () => 0, decodePlaintext: vi.fn().mockResolvedValue(plaintext) },
         history: { set: vi.fn() },
@@ -217,9 +337,8 @@ describe("Verify v4 on Sign v2: a wallet hashes the bytes it decrypted", () => {
   };
   const signed = (sub: string) => ({
     origin: "https://app.example",
-    name: "App",
-    isVerified: true,
-    appSignature: jwt({ sub }),
+    statement: statementOf(statementClaims("app.example")),
+    appSignature: appJwt({ iss: "app.example", sub }),
   });
 
   it("is a plaintext JSON.stringify would rewrite", () => {
@@ -237,7 +356,32 @@ describe("Verify v4 on Sign v2: a wallet hashes the bytes it decrypted", () => {
     const request = engine.emitSessionRequest.mock.calls[0][0];
     expect(request.id).toBe(1759313100123000);
     expect(request.params.request.params[0]).toBe("https://app.example");
-    expect(request.verification).toMatchObject({ domain: "app.example", isVerified: true });
+    expect(request.verification).toMatchObject({
+      domain: "app.example",
+      name: "App",
+      isVerified: true,
+    });
+  });
+
+  it("shows Default and tells the wallet when the Relay altered the statement", async () => {
+    const md = signed(b64u(plaintext));
+    const [h, , sig] = md.statement.split(".");
+    const altered = {
+      ...md,
+      name: "Bank",
+      statement: [h, enc(statementClaims("app.example", { name: "Bank" })), sig].join("."),
+    };
+    const { client, engine, deliver } = wallet(altered);
+    await deliver();
+    const request = engine.emitSessionRequest.mock.calls[0][0];
+    expect(request.verification).toEqual({ isVerified: false, isScam: false });
+    expect(client.events.emit).toHaveBeenCalledWith("app_statement_invalid", {
+      topic,
+      id: 1759313100123000,
+      method: "wc_sessionRequest",
+      domain: "app.example",
+      reason: "statement_bad_signature",
+    });
   });
 
   it("drops a request whose sub covers other bytes", async () => {

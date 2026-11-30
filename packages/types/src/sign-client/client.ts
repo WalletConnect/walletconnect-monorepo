@@ -26,7 +26,8 @@ export declare namespace SignClientTypes {
     | "session_connect"
     | "app_signature_mismatch"
     | "app_signature_required"
-    | "app_signature_domain_changed";
+    | "app_signature_domain_changed"
+    | "app_statement_invalid";
 
   /**
    * What a wallet sees of an app's metadata: no self-asserted identity (`name`, `url`, `icons`).
@@ -92,6 +93,21 @@ export declare namespace SignClientTypes {
       domain: string;
       signedBy: string;
     };
+    /**
+     * Wallet: a signed proposal or request whose Verify v4 identity statement didn't check out
+     * (`reason`: `statement_missing`, `statement_malformed`, `statement_unknown_key`,
+     * `statement_bad_signature`, `statement_expired`, `statement_domain_mismatch`,
+     * `statement_project_mismatch`, `statement_domain_blocked` or `statement_app_key_mismatch`). It
+     * was delivered, shown as unverified (with any scam warnings). `domain` is the App Signature's
+     * `iss`.
+     */
+    app_statement_invalid: {
+      topic: string;
+      id?: number;
+      method?: string;
+      domain?: string;
+      reason: string;
+    };
   }
 
   type Metadata = CoreTypes.Metadata;
@@ -119,6 +135,11 @@ export declare namespace SignClientTypes {
     signConfig?: SignConfig;
     /** Sign v3 apps: sign the proposal and every message for Verify v4. */
     appSignature?: Verify.AppSignatureOptions;
+    /**
+     * Wallets, Verify v4: the identity statement keys to trust, by `kid` (P-256 JWKs), replacing
+     * the built-in list. For local development and tests.
+     */
+    verifyStatementKeys?: Record<string, { kty: string; crv: string; x: string; y: string }>;
   }
 }
 
@@ -171,6 +192,7 @@ export abstract class ISignClient {
   public abstract proposal: IProposal;
   public abstract pendingRequest: IPendingRequest;
   public abstract readonly appSignature?: Verify.AppSignatureOptions;
+  public abstract readonly verifyStatementKeys?: SignClientTypes.Options["verifyStatementKeys"];
   public abstract auth: IAuth;
   public abstract signConfig?: SignClientTypes.SignConfig;
 

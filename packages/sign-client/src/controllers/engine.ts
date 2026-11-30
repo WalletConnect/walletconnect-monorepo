@@ -31,9 +31,10 @@ import {
   APP_SIGNATURE_ERRORS,
   APP_SIGNATURE_MISMATCH,
   APP_SIGNATURE_REQUIRED,
-  appVerification,
+  checkAppVerification,
   checkPinnedDomain,
   signedDomain,
+  statementContext,
   signV2Request,
   unverified,
   walletProposal,
@@ -3485,8 +3486,28 @@ export class Engine extends IEngine {
     } catch (e) {
       this.client.logger.warn(e);
     }
-    const verification = appVerification(params.appMetadata, plaintext, legacyIsScam);
-    if (verification) return verification;
+    const checked = checkAppVerification(
+      params.appMetadata,
+      plaintext,
+      legacyIsScam,
+      statementContext(this.client.verifyStatementKeys),
+    );
+    if (checked) {
+      if (checked.statementInvalid) {
+        this.client.logger.warn(
+          `Verify v4: ${checked.statementInvalid} on ${topic}: shown as unverified`,
+        );
+        const domain = signedDomain(params.appMetadata);
+        this.client.events.emit("app_statement_invalid", {
+          topic,
+          id: payload.id,
+          method: payload.method,
+          ...(domain && { domain }),
+          reason: checked.statementInvalid,
+        });
+      }
+      return checked.verification;
+    }
     this.client.events.emit("app_signature_mismatch", {
       topic,
       id: payload.id,
