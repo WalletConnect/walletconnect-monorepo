@@ -67,9 +67,23 @@ jobs:
         run: |
           TAGS=$(gh release list --repo reown-com/yttrium --limit 10 --json tagName --jq '.[].tagName' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$')
 
+          # The podspec resolves YttriumWrapper from the CocoaPods CDN, so only
+          # pick versions that are published there.
+          HASH=$(printf "YttriumWrapper" | md5sum | cut -c1-3)
+          POD_VERSIONS=$(curl -sfL "https://cdn.cocoapods.org/all_pods_versions_${HASH:0:1}_${HASH:1:1}_${HASH:2:1}.txt" | grep '^YttriumWrapper/' | tr '/' '\n')
+          if [ -z "$POD_VERSIONS" ]; then
+            echo "Could not read YttriumWrapper versions from the CocoaPods CDN"
+            echo "found=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
           for TAG in $TAGS; do
             ASSETS=$(gh release view "$TAG" --repo reown-com/yttrium --json assets --jq '.assets[].name')
             if echo "$ASSETS" | grep -q "libyttrium.xcframework.zip"; then
+              if ! echo "$POD_VERSIONS" | grep -qxF "$TAG"; then
+                echo "Skipping Swift release $TAG: YttriumWrapper $TAG is not on CocoaPods"
+                continue
+              fi
               echo "Found Swift release: $TAG"
               echo "tag=$TAG" >> $GITHUB_OUTPUT
               echo "version=$TAG" >> $GITHUB_OUTPUT
