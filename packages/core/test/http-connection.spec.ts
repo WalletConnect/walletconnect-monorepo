@@ -19,6 +19,7 @@ describe("HttpConnection", () => {
   let onPoll: (poll: Poll) => void;
   let onPost: (path: string, res: ServerResponse) => void;
   let topics: string[];
+  let withConfig: string;
   let connection: HttpConnection;
 
   const nextPoll = () => new Promise<Poll>((resolve) => (onPoll = resolve));
@@ -41,6 +42,7 @@ describe("HttpConnection", () => {
     polls = [];
     posts = [];
     topics = [];
+    withConfig = "";
     onPoll = () => undefined;
     onPost = (_path, res) => res.writeHead(202).end();
     server = createServer((req, res) => {
@@ -51,7 +53,8 @@ describe("HttpConnection", () => {
         const body = JSON.parse(raw);
         if (path === "/v3/events") {
           res.writeHead(200, { "Content-Type": "application/x-ndjson" });
-          res.write(line(config));
+          res.write(line(config) + withConfig);
+          withConfig = "";
           const poll = { body, headers: req.headers, res };
           polls.push(poll);
           return onPoll(poll);
@@ -120,6 +123,18 @@ describe("HttpConnection", () => {
     expect(body.cursor).to.equal("cursor-1");
     // the list was accepted by a completed poll, so it isn't sent again
     expect(body).to.not.have.property("topics");
+  });
+
+  it("keeps messages that arrive with the config line until a listener is attached", async () => {
+    const topic = generateRandomBytes32();
+    topics = [topic];
+    withConfig = line({
+      events: [{ type: "message_v2.received", topic, message: "envelope", publishedAt: 10 }],
+      cursor: "cursor-1",
+    });
+    await connection.open();
+    const inbound = await nextPayload((payload) => payload.method === "irn_subscription");
+    expect(inbound.params.data.message).to.equal("envelope");
   });
 
   it("replaces the open poll to subscribe to a topic", async () => {
