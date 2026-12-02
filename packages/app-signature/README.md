@@ -238,7 +238,17 @@ const client = await SignClient.init({
 - **When the callback throws**, the call (`connect()`, `request()`…) fails with `app_signature_failed: <your message>`. Show the reason. Nothing is sent unsigned.
 - **Retries.** A send retried after its JWT's `exp` (less 10 s) calls the callback again for the same message. A lifetime of a minute or two is plenty.
 - **When the Relay refuses the signature**, `connect()` rejects with `AppSignatureRefusedError` (`code`, `reason`, `status` 403) and doesn't retry. See [Troubleshooting](#troubleshooting).
-- **AppKit, `UniversalProvider`, `EthereumProvider`.** These don't take `appSignature` themselves yet. `UniversalProvider.init({ client })` accepts a `SignClient` you've already initialised. So start a `SignClient` with `appSignature` and pass it as `client`. With AppKit, pass that provider as AppKit's `universalProvider` option, in AppKit versions that accept one. This path is untested in the proof of concept.
+- **AppKit, `UniversalProvider`, `EthereumProvider`.** Each takes the same `appSignature` option and passes it to the `SignClient` it creates:
+
+  ```ts
+  createAppKit({ projectId, networks, metadata, appSignature: { callback } }); // AppKit
+  await UniversalProvider.init({ projectId, metadata, appSignature: { callback } });
+  await EthereumProvider.init({ projectId, optionalChains, showQrModal, appSignature: { callback } });
+  ```
+
+  `callback` is the one above. The option is ignored when you pass your own `client` (or AppKit's `universalProvider`): set it on that client instead. Needs a release with the option ([WalletConnect/walletconnect-monorepo#7399](https://github.com/WalletConnect/walletconnect-monorepo/pull/7399), [reown-com/appkit#5855](https://github.com/reown-com/appkit/pull/5855)).
+
+  **Older versions without the option:** start a `SignClient` with `appSignature` as above and pass it as `UniversalProvider.init({ client })` or `EthereumProvider.init({ client })`. With AppKit, pass that provider as AppKit's `universalProvider` option, in AppKit versions that accept one. This path is untested in the proof of concept.
 - **Native apps** (Swift, Kotlin, React Native) send no `Origin`, which the Relay allows. Their callback calls the same backend, with the user's app session as the credential.
 
 ## Require App Signatures
