@@ -220,7 +220,8 @@ export class Engine extends IEngine {
       for (const [topic, messages] of Object.entries(pendingMessages)) {
         for (const message of messages) {
           try {
-            // As it was delivered, so its tag is checked like the original delivery's.
+            // As it was delivered: its tag, App Signature and statement are checked like the
+            // original delivery's.
             const delivery = this.client.core.relayer.messages.getDelivery(topic, message);
             await this.onProviderMessageEvent({
               topic,
@@ -228,6 +229,8 @@ export class Engine extends IEngine {
               publishedAt: Date.now(),
               ...(delivery?.tag !== undefined && { tag: delivery.tag }),
               ...(delivery?.transportType && { transportType: delivery.transportType }),
+              ...(delivery?.attestation && { attestation: delivery.attestation }),
+              ...(delivery?.appMetadata && { appMetadata: delivery.appMetadata }),
             });
           } catch (error) {
             this.client.logger.warn(

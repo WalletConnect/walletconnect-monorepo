@@ -466,8 +466,13 @@ export class Relayer extends IRelayer {
     messageEvent: RelayerTypes.MessageEvent,
     direction?: RelayerTypes.MessageDirection,
   ) {
-    const { topic, message, tag, transportType } = messageEvent;
-    await this.messages.set(topic, message, direction, { tag, transportType });
+    const { topic, message, tag, transportType, attestation, appMetadata } = messageEvent;
+    await this.messages.set(topic, message, direction, {
+      tag,
+      transportType,
+      attestation,
+      appMetadata,
+    });
   }
 
   private async shouldIgnoreMessageEvent(

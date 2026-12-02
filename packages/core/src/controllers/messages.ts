@@ -102,8 +102,11 @@ export class MessageTracker extends IMessageTracker {
         ...messagesWithoutClientAck,
         [hash]: message,
       });
-      if (delivery && (delivery.tag !== undefined || delivery.transportType)) {
-        this.deliveries.set(topic, { ...this.deliveries.get(topic), [hash]: delivery });
+      const kept = Object.fromEntries(
+        Object.entries(delivery ?? {}).filter(([, v]) => v !== undefined),
+      ) as MessageDelivery;
+      if (Object.keys(kept).length > 0) {
+        this.deliveries.set(topic, { ...this.deliveries.get(topic), [hash]: kept });
       }
     }
 

@@ -570,6 +570,30 @@ describe("Verify v4 on Sign v2: a session stays signed", () => {
     ]);
   });
 
+  it("after a restart, replays a signed request as it was delivered", async () => {
+    const { client, engine, shown } = wallet("app.example");
+    const signed = request();
+    const unsigned = request();
+    const plaintexts: Record<string, string> = { signed, unsigned };
+    const deliveries: Record<string, object> = {
+      signed: { tag: 1108, transportType: "relay", appMetadata: by("app.example", signed) },
+      unsigned: { tag: 1108, transportType: "relay" },
+    };
+    client.session.keys = [topic];
+    client.core.crypto.decodePlaintext = vi.fn(
+      async (_t: string, message: string) => plaintexts[message],
+    );
+    client.core.relayer.messages.getWithoutAck = () => ({ [topic]: ["signed", "unsigned"] });
+    client.core.relayer.messages.getDelivery = (_t: string, message: string) => deliveries[message];
+    engine.initialized = true;
+    await engine.processPendingMessageEvents();
+    expect(shown()).toEqual([JSON.parse(signed).id]);
+    expect(engine.sendError).toHaveBeenCalledOnce();
+    expect(engine.sendError).toHaveBeenCalledWith(
+      expect.objectContaining({ id: JSON.parse(unsigned).id, error: APP_SIGNATURE_REQUIRED }),
+    );
+  });
+
   it("answers a dropped request with the error as is", async () => {
     const encode = vi.fn().mockResolvedValue("encoded");
     const client: any = {
