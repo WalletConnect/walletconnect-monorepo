@@ -9,7 +9,7 @@ import { concat, fromString, toString } from "uint8arrays";
  * The Relay forwards the statement verbatim as `appMetadata.statement` next to the app's JWT: a
  * compact JWS, ES256, header `typ` {@link VERIFY_STATEMENT_TYP} and `kid`, with claims `domain`,
  * `projectId`, `keys` (RFC 7638 thumbprints of the keys the app's organization may sign with),
- * `jwks` (those keys), `tier`, `name`, `organizationName`, `icon`, `iconHash`, `isScam`,
+ * `jwks` (those keys), `tier`, `name`, `organizationName`, `icon`, `registrableDomain`, `iconHash`, `isScam`,
  * `isSimilarTo`, `blocked`, `requireSignatures`, `iat` and `exp` (`iat` + 10 minutes). The same
  * rules as the Sign v3 SDK's (yttrium `crates/sign-v3/src/protocol/statement.rs`).
  */
@@ -52,6 +52,11 @@ export type VerifyStatementInvalidReason =
 /** A statement that checked out. */
 export interface VerifiedStatement {
   domain: string;
+  /**
+   * `domain`'s registrable domain (eTLD+1), as WalletConnect computed it from the Public Suffix
+   * List. Undefined when the statement has none.
+   */
+  registrableDomain?: string;
   projectId: string;
   tier: string;
   name?: string;
@@ -214,6 +219,7 @@ function check(jwsText: string, iss: string, ctx: VerifyStatementContext): Verif
   }
   return {
     domain,
+    registrableDomain: opt("registrableDomain"),
     projectId,
     tier: str("tier"),
     name: opt("name"),

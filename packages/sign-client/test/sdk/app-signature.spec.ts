@@ -123,6 +123,8 @@ const statementClaims = (domain: string, over: object = {}) => {
   const jwk = publicJwk(appKey.publicKey);
   return {
     domain,
+    // The last two labels: right for the test domains, which have no multi-label public suffix.
+    registrableDomain: domain.split(".").slice(-2).join("."),
     projectId: "c0ffee",
     keys: [jwkThumbprint(jwk)],
     jwks: [{ ...jwk, kid: "app-1" }],
@@ -245,31 +247,54 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
     );
   });
 
-  it("gives the domain in ASCII, never Unicode, with its registrable domain", () => {
-    const of = (origin: string) => {
-      const domain = asciiDomain(origin);
-      return { domain, registrableDomain: domain ? registrableDomain(domain) : undefined };
-    };
+  it("gives the domain in ASCII, never Unicode", () => {
     // a Cyrillic look-alike of uniswap.org comes out as punycode
-    expect(of("https://app.unisw\u0430p.org")).toEqual({
+    expect(asciiDomain("https://app.unisw\u0430p.org")).toBe("app.xn--uniswp-7nf.org");
+    expect(asciiDomain("https://app.xn--uniswp-7nf.org")).toBe("app.xn--uniswp-7nf.org");
+    expect(asciiDomain("https://Swap.App.Uniswap.ORG:8443")).toBe("swap.app.uniswap.org");
+    expect(asciiDomain("https://192.168.0.1")).toBe("192.168.0.1");
+    expect(asciiDomain("app.example.com")).toBe("app.example.com");
+  });
+
+  it("takes the registrable domain from the statement", () => {
+    const withClaim = (domain: string, registrable?: string) => {
+      const claims: Record<string, unknown> = statementClaims(domain, {
+        registrableDomain: registrable,
+      });
+      if (registrable === undefined) delete claims.registrableDomain;
+      const md = {
+        statement: statementOf(claims),
+        appSignature: appJwt({ iss: domain, sub: b64u(plaintext) }),
+      };
+      const v = check(md)?.verification;
+      return { domain: v?.domain, registrableDomain: v?.registrableDomain };
+    };
+    expect(withClaim(DOMAIN, "example.com")).toEqual({
+      domain: DOMAIN,
+      registrableDomain: "example.com",
+    });
+    // taken as signed: the SDK has no Public Suffix List of its own
+    expect(withClaim("shop.example.co.uk", "example.co.uk").registrableDomain).toBe(
+      "example.co.uk",
+    );
+    expect(withClaim("alice.github.io", "alice.github.io").registrableDomain).toBe(
+      "alice.github.io",
+    );
+    // in its ASCII form, even if the claim isn't
+    expect(withClaim("app.xn--uniswp-7nf.org", "unisw\u0430p.org")).toEqual({
       domain: "app.xn--uniswp-7nf.org",
       registrableDomain: "xn--uniswp-7nf.org",
     });
-    expect(of("https://app.xn--uniswp-7nf.org")).toEqual(of("https://app.unisw\u0430p.org"));
-    expect(of("https://Swap.App.Uniswap.ORG:8443")).toEqual({
-      domain: "swap.app.uniswap.org",
-      registrableDomain: "uniswap.org",
-    });
-    // public suffixes, private ones included
-    expect(of("https://shop.example.co.uk").registrableDomain).toBe("example.co.uk");
-    expect(of("https://alice.github.io").registrableDomain).toBe("alice.github.io");
-    // none for an IP address or a bare suffix
-    expect(of("https://192.168.0.1")).toEqual({
-      domain: "192.168.0.1",
-      registrableDomain: undefined,
-    });
-    expect(of("https://co.uk")).toEqual({ domain: "co.uk", registrableDomain: undefined });
-    expect(of("app.example.com").domain).toBe("app.example.com");
+    // none in the statement (an IP address, a bare suffix, an older statement): none
+    expect(withClaim(DOMAIN)).toEqual({ domain: DOMAIN, registrableDomain: undefined });
+    // not the domain or a parent of it: dropped
+    expect(withClaim(DOMAIN, "other.com").registrableDomain).toBeUndefined();
+    expect(withClaim(DOMAIN, "ample.com").registrableDomain).toBeUndefined();
+    // without a valid statement: none, like the rest of the identity
+    expect(check(signed(bound, { statement: undefined }))?.verification.registrableDomain).toBe(
+      undefined,
+    );
+    expect(registrableDomain("app.example.com", "example.com")).toBe("example.com");
   });
 
   it("ignores a cth older backends still sign", () => {

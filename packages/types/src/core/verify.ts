@@ -31,10 +31,11 @@ export declare namespace Verify {
      */
     domain?: string;
     /**
-     * `domain`'s registrable domain (eTLD+1) per the Public Suffix List, private suffixes
-     * included, e.g. "uniswap.org" for "app.uniswap.org", or "alice.github.io". ASCII, like
-     * `domain`. Absent when `domain` is or has no registrable domain (an IP address, a bare
-     * public suffix).
+     * `domain`'s registrable domain (eTLD+1), e.g. "uniswap.org" for "app.uniswap.org", or
+     * "alice.github.io": the identity statement's `registrableDomain`, which WalletConnect
+     * computes from the Public Suffix List (private suffixes included). ASCII, like `domain`.
+     * Absent without a valid statement, when the statement has none (an IP address, a bare public
+     * suffix), or when it isn't `domain` or a parent of it.
      */
     registrableDomain?: string;
     /** Only when WalletConnect reviewed the app. */
