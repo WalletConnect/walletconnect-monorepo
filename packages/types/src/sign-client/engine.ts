@@ -61,6 +61,8 @@ export declare namespace EngineTypes {
     message?: string;
     /** The decrypted envelope: the exact JSON-RPC bytes the sender encrypted. */
     plaintext?: string;
+    /** The envelope tag the Relay delivered the message with. Link mode messages have none. */
+    tag?: number;
   }
 
   type Hex = `0x${string}`;

@@ -14,6 +14,7 @@ import {
   APP_SIGNATURE_DOMAIN_CHANGED,
   APP_SIGNATURE_MISMATCH,
   APP_SIGNATURE_REQUIRED,
+  TAG_MISMATCH,
   AppSignatureError,
   AppSignatureRefusedError,
   appSignatureRefusal,
@@ -332,7 +333,7 @@ describe("Verify v4 on Sign v2: a wallet hashes the bytes it decrypted", () => {
     engine.emitSessionRequest = vi.fn();
     engine.sendError = vi.fn();
     const deliver = () =>
-      engine.onRelayMessage({ topic, message: "envelope", publishedAt: 0, appMetadata });
+      engine.onRelayMessage({ topic, message: "envelope", publishedAt: 0, appMetadata, tag: 1108 });
     return { client, engine, deliver };
   };
   const signed = (sub: string) => ({
@@ -450,7 +451,13 @@ describe("Verify v4 on Sign v2: a session stays signed", () => {
     const deliver = async (iss?: string) => {
       plaintext = request();
       const appMetadata = iss ? by(iss, plaintext) : undefined;
-      await engine.onRelayMessage({ topic, message: "envelope", publishedAt: 0, appMetadata });
+      await engine.onRelayMessage({
+        topic,
+        message: "envelope",
+        publishedAt: 0,
+        appMetadata,
+        tag: 1108,
+      });
       return JSON.parse(plaintext).id as number;
     };
     const shown = () => engine.emitSessionRequest.mock.calls.map((c: any[]) => c[0].id);
@@ -683,5 +690,177 @@ describe("Verify v4: the Relay refusing an App Signature", () => {
     );
     expect(await run).toBe(offer);
     expect(engineConnect).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Sign v2: a request must come under its method's tag", () => {
+  const topic = "c".repeat(64);
+  let nextId = 1759313100123000;
+
+  /** A client that decrypts whatever `deliver` hands it. */
+  const client = () => {
+    let plaintext = "";
+    const c: any = {
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+      signConfig: { disableRequestQueue: true },
+      auth: { authKeys: { keys: [] } },
+      events: { emit: vi.fn() },
+      session: { get: () => ({ topic, peer: { metadata: {} } }), update: vi.fn() },
+      core: {
+        crypto: { getPayloadType: () => 0, decodePlaintext: vi.fn(async () => plaintext) },
+        history: { set: vi.fn(), resolve: vi.fn(), delete: vi.fn() },
+        relayer: { messages: { ack: vi.fn() } },
+        verify: { resolve: vi.fn().mockResolvedValue(undefined) },
+      },
+    };
+    const engine: any = new Engine(c);
+    engine.isValidRequest = vi.fn();
+    engine.setPendingSessionRequest = vi.fn();
+    engine.emitSessionRequest = vi.fn();
+    engine.sendError = vi.fn();
+    engine.onSessionPingRequest = vi.fn();
+    engine.onSessionProposeRequest = vi.fn();
+    engine.onRelayEventResponse = vi.fn();
+    /** Delivers `payload` under `tag` (none when undefined) over `transportType`. */
+    const deliver = async (
+      payload: object,
+      tag?: number,
+      transportType: string | undefined = "relay",
+    ) => {
+      plaintext = safeJsonStringify(payload);
+      await engine.onRelayMessage({
+        topic,
+        message: "envelope",
+        publishedAt: 0,
+        ...(transportType && { transportType }),
+        ...(tag !== undefined && { tag }),
+      });
+    };
+    const shown = () => engine.emitSessionRequest.mock.calls.map((call: any[]) => call[0].id);
+    return { client: c, engine, deliver, shown };
+  };
+  const sessionRequest = () =>
+    formatJsonRpcRequest(
+      "wc_sessionRequest",
+      { chainId: "eip155:1", request: { method: "personal_sign", params: ["0x68", "0xabc"] } },
+      nextId++,
+    );
+
+  it("passes a wc_sessionRequest under 1108", async () => {
+    const { engine, deliver, shown } = client();
+    const request = sessionRequest();
+    await deliver(request, 1108);
+    expect(shown()).toEqual([request.id]);
+    expect(engine.sendError).not.toHaveBeenCalled();
+  });
+
+  it("drops a wc_sessionRequest under another tag, and answers tag_mismatch", async () => {
+    for (const tag of [1109, 1100, 1101, 1102, 1116, 1117, 0]) {
+      const { client: c, engine, deliver, shown } = client();
+      const request = sessionRequest();
+      await deliver(request, tag);
+      expect(shown()).toEqual([]);
+      expect(engine.sendError).toHaveBeenCalledWith({
+        id: request.id,
+        topic,
+        error: TAG_MISMATCH,
+      });
+      expect(c.events.emit).toHaveBeenCalledWith("tag_mismatch", {
+        topic,
+        id: request.id,
+        method: "wc_sessionRequest",
+        tag,
+        expectedTag: 1108,
+        reason: "tag_mismatch",
+      });
+    }
+    expect(TAG_MISMATCH).toEqual({ code: -32600, message: "tag_mismatch" });
+  });
+
+  it("drops a request with no tag", async () => {
+    const { client: c, engine, deliver, shown } = client();
+    const request = sessionRequest();
+    await deliver(request, undefined);
+    expect(shown()).toEqual([]);
+    expect(engine.sendError).toHaveBeenCalledWith(
+      expect.objectContaining({ id: request.id, error: TAG_MISMATCH }),
+    );
+    expect(c.events.emit).toHaveBeenCalledWith("tag_mismatch", {
+      topic,
+      id: request.id,
+      method: "wc_sessionRequest",
+      expectedTag: 1108,
+      reason: "tag_mismatch",
+    });
+    // A message event with no transport type is treated as relay-delivered.
+    const { deliver: deliver2, shown: shown2 } = client();
+    await deliver2(sessionRequest(), undefined, undefined);
+    expect(shown2()).toEqual([]);
+  });
+
+  it("checks every method against its own tag", async () => {
+    const ping = (id: number) => formatJsonRpcRequest("wc_sessionPing", {}, id);
+    const { engine, deliver } = client();
+    await deliver(ping(1), 1114);
+    expect(engine.onSessionPingRequest).toHaveBeenCalledOnce();
+    await deliver(ping(2), 1108);
+    expect(engine.onSessionPingRequest).toHaveBeenCalledOnce();
+    expect(engine.sendError).toHaveBeenLastCalledWith({ id: 2, topic, error: TAG_MISMATCH });
+
+    // A proposal is refused like any other proposal the wallet won't show.
+    const propose = (id: number) => formatJsonRpcRequest("wc_sessionPropose", {}, id);
+    await deliver(propose(3), 1100);
+    expect(engine.onSessionProposeRequest).toHaveBeenCalledOnce();
+    await deliver(propose(4), 1108);
+    expect(engine.onSessionProposeRequest).toHaveBeenCalledOnce();
+    expect(engine.sendError).toHaveBeenLastCalledWith({
+      id: 4,
+      topic,
+      error: TAG_MISMATCH,
+      rpcOpts: { ttl: 300, prompt: false, tag: 1121 },
+    });
+  });
+
+  it("lets responses through under any tag, or none", async () => {
+    const { engine, deliver } = client();
+    for (const tag of [1109, 1108, 1100, undefined]) {
+      await deliver({ id: 1, jsonrpc: "2.0", result: true }, tag);
+    }
+    expect(engine.onRelayEventResponse).toHaveBeenCalledTimes(4);
+    expect(engine.sendError).not.toHaveBeenCalled();
+  });
+
+  it("checks a request replayed after a restart like its original delivery", async () => {
+    const { client: c, engine, shown } = client();
+    const ok = sessionRequest();
+    const bad = sessionRequest();
+    const linked = sessionRequest();
+    const envelopes: Record<string, object> = { ok, bad, linked };
+    const deliveries: Record<string, object> = {
+      ok: { tag: 1108, transportType: "relay" },
+      bad: { tag: 1109, transportType: "relay" },
+      linked: { transportType: "link_mode" },
+    };
+    c.session.keys = [topic];
+    c.core.crypto.decodePlaintext = vi.fn(async (_t: string, message: string) =>
+      safeJsonStringify(envelopes[message]),
+    );
+    c.core.relayer.messages.getWithoutAck = () => ({ [topic]: ["ok", "bad", "linked"] });
+    c.core.relayer.messages.getDelivery = (_t: string, message: string) => deliveries[message];
+    engine.initialized = true;
+    await engine.processPendingMessageEvents();
+    expect(shown()).toEqual([ok.id, linked.id]);
+    expect(engine.sendError).toHaveBeenCalledOnce();
+    expect(engine.sendError).toHaveBeenCalledWith(
+      expect.objectContaining({ id: bad.id, error: TAG_MISMATCH }),
+    );
+  });
+
+  it("doesn't check link mode, which skips the Relay and has no tag", async () => {
+    const { engine, deliver, shown } = client();
+    const request = sessionRequest();
+    await deliver(request, undefined, "link_mode");
+    expect(shown()).toEqual([request.id]);
+    expect(engine.sendError).not.toHaveBeenCalled();
   });
 });

@@ -27,7 +27,8 @@ export declare namespace SignClientTypes {
     | "app_signature_mismatch"
     | "app_signature_required"
     | "app_signature_domain_changed"
-    | "app_statement_invalid";
+    | "app_statement_invalid"
+    | "tag_mismatch";
 
   /**
    * What a wallet sees of an app's metadata: no self-asserted identity (`name`, `url`, `icons`).
@@ -107,6 +108,21 @@ export declare namespace SignClientTypes {
       method?: string;
       domain?: string;
       reason: string;
+    };
+    /**
+     * A relay-delivered request whose envelope `tag` (undefined when the Relay sent none) isn't
+     * its method's request tag, `expectedTag` (e.g. a `wc_sessionRequest` under 1109 instead of
+     * 1108). On Sign v3, the message's tag (e.g. a `wc_sessionRequest` sent as an event). The Relay decides whether a Sign v2 message must be signed from its tag, so a request
+     * under another tag could dodge that. It was dropped and never shown; it was answered with a
+     * `tag_mismatch` error. `reason` is always `tag_mismatch`. Link mode requests aren't checked.
+     */
+    tag_mismatch: {
+      topic: string;
+      id?: number;
+      method?: string;
+      tag?: number;
+      expectedTag: number;
+      reason: "tag_mismatch";
     };
   }
 

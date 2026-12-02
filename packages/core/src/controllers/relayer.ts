@@ -466,8 +466,8 @@ export class Relayer extends IRelayer {
     messageEvent: RelayerTypes.MessageEvent,
     direction?: RelayerTypes.MessageDirection,
   ) {
-    const { topic, message } = messageEvent;
-    await this.messages.set(topic, message, direction);
+    const { topic, message, tag, transportType } = messageEvent;
+    await this.messages.set(topic, message, direction, { tag, transportType });
   }
 
   private async shouldIgnoreMessageEvent(
@@ -502,8 +502,13 @@ export class Relayer extends IRelayer {
       if (!payload.method.endsWith(RELAYER_SUBSCRIBER_SUFFIX)) return;
       const event = (payload as JsonRpcRequest<RelayJsonRpc.SubscriptionParams>).params;
       const { topic, message, publishedAt, attestation } = event.data;
-      // Verify v4: the Relay may add the app's metadata to the subscription data
-      const { appMetadata } = event.data as { appMetadata?: Record<string, unknown> };
+      // Verify v4: the Relay may add the app's metadata to the subscription data. It also sends
+      // the envelope tag the sender published with, which the Sign client checks against the
+      // decrypted method.
+      const { appMetadata, tag } = event.data as {
+        appMetadata?: Record<string, unknown>;
+        tag?: unknown;
+      };
       const messageEvent: RelayerTypes.MessageEvent = {
         topic,
         message,
@@ -511,6 +516,7 @@ export class Relayer extends IRelayer {
         transportType: TRANSPORT_TYPES.relay,
         attestation,
         ...(appMetadata && { appMetadata }),
+        ...(typeof tag === "number" && { tag }),
       };
       this.logger.debug(`Emitting Relayer Payload`);
       this.logger.trace({ type: "event", event: event.id, ...messageEvent });

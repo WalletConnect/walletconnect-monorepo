@@ -36,11 +36,18 @@ export const APP_SIGNATURE_DOMAIN_CHANGED = {
   message: "app_signature_domain_changed",
 };
 
-/** The errors a wallet answers a request it dropped for its App Signature with, as is. */
+/**
+ * The JSON-RPC error a client answers a relay-delivered request with when the envelope tag it came
+ * under isn't its method's request tag.
+ */
+export const TAG_MISMATCH = { code: -32600, message: "tag_mismatch" };
+
+/** The errors a wallet answers a request it dropped for its App Signature or tag with, as is. */
 export const APP_SIGNATURE_ERRORS: readonly { code: number; message: string }[] = [
   APP_SIGNATURE_MISMATCH,
   APP_SIGNATURE_REQUIRED,
   APP_SIGNATURE_DOMAIN_CHANGED,
+  TAG_MISMATCH,
 ];
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);

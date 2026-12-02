@@ -287,6 +287,16 @@ describe("Relayer", () => {
           }),
         ).to.be.true;
       });
+      it("carries the envelope tag the Relay delivered the message with", () => {
+        const spy = Sinon.spy();
+        relayer.events.emit = spy;
+        const params = validPayload.params as any;
+        relayer.provider.events.emit(RELAYER_PROVIDER_EVENTS.payload, {
+          ...validPayload,
+          params: { ...params, data: { ...params.data, tag: 1108 } },
+        });
+        expect(spy.firstCall.args[1]).to.include({ tag: 1108 });
+      });
     });
   });
   describe("transport", () => {

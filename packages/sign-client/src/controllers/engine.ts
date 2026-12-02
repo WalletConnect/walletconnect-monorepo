@@ -31,6 +31,7 @@ import {
   APP_SIGNATURE_ERRORS,
   APP_SIGNATURE_MISMATCH,
   APP_SIGNATURE_REQUIRED,
+  TAG_MISMATCH,
   checkAppVerification,
   checkPinnedDomain,
   signedDomain,
@@ -219,10 +220,14 @@ export class Engine extends IEngine {
       for (const [topic, messages] of Object.entries(pendingMessages)) {
         for (const message of messages) {
           try {
+            // As it was delivered, so its tag is checked like the original delivery's.
+            const delivery = this.client.core.relayer.messages.getDelivery(topic, message);
             await this.onProviderMessageEvent({
               topic,
               message,
               publishedAt: Date.now(),
+              ...(delivery?.tag !== undefined && { tag: delivery.tag }),
+              ...(delivery?.transportType && { transportType: delivery.transportType }),
             });
           } catch (error) {
             this.client.logger.warn(
@@ -2031,7 +2036,7 @@ export class Engine extends IEngine {
   };
 
   private async onRelayMessage(event: RelayerTypes.MessageEvent) {
-    const { topic, message, attestation, transportType, appMetadata } = event;
+    const { topic, message, attestation, transportType, appMetadata, tag } = event;
 
     // Retrieve the public key (if defined) to decrypt possible `auth_request` response
     const { publicKey } = this.client.auth.authKeys.keys.includes(AUTH_PUBLIC_KEY_NAME)
@@ -2070,6 +2075,7 @@ export class Engine extends IEngine {
           appMetadata,
           message,
           plaintext,
+          tag,
         });
       } else if (isJsonRpcResponse(payload)) {
         await this.client.core.history.resolve(payload);
@@ -2132,6 +2138,8 @@ export class Engine extends IEngine {
 
     const reqMethod = payload.method as JsonRpcTypes.WcMethod;
 
+    if (await this.dropOnTagMismatch(event)) return;
+
     if (this.shouldIgnorePairingRequest({ topic, requestMethod: reqMethod })) {
       return;
     }
@@ -2163,6 +2171,69 @@ export class Engine extends IEngine {
       default:
         return this.client.logger.info(`Unsupported request method ${reqMethod}`);
     }
+  };
+
+  /**
+   * Drops a relay-delivered request whose envelope tag isn't its method's request tag (per
+   * `ENGINE_RPC_OPTS`, e.g. `wc_sessionRequest` ↔ 1108), and answers it with a `tag_mismatch`
+   * error. A missing tag counts as a mismatch. On Sign v2 the Relay can't read the encrypted
+   * method, so it decides from the tag whether a message must carry an App Signature; without this
+   * check an app could send an unsigned `wc_sessionRequest` under another tag (e.g. 1109) and get
+   * past the Relay's Require App Signatures.
+   *
+   * Only relay-delivered requests are checked: link mode requests skip the Relay and carry no tag.
+   * Responses aren't checked: they're matched to our own requests by id. Methods outside the table
+   * are left to the method switch, which ignores them.
+   */
+  private dropOnTagMismatch = async (event: EngineTypes.EventCallback<JsonRpcRequest>) => {
+    const { topic, payload, transportType, tag } = event;
+    if (transportType === TRANSPORT_TYPES.link_mode) return false;
+    const method = payload.method as JsonRpcTypes.WcMethod;
+    const opts = Object.prototype.hasOwnProperty.call(ENGINE_RPC_OPTS, method)
+      ? ENGINE_RPC_OPTS[method]
+      : undefined;
+    if (!opts) return false;
+    const expectedTag = opts.req.tag;
+    if (expectedTag === undefined || tag === expectedTag) return false;
+
+    this.client.logger.warn(
+      `processRequest() -> ${method} ${payload.id} on ${topic} came under tag ${tag}, not ${expectedTag}: dropped (tag_mismatch)`,
+    );
+    this.client.events.emit("tag_mismatch", {
+      topic,
+      id: payload.id,
+      method,
+      ...(tag !== undefined && { tag }),
+      expectedTag,
+      reason: "tag_mismatch",
+    });
+    try {
+      if (method === "wc_sessionPropose") {
+        await this.sendError({
+          id: payload.id,
+          topic,
+          error: TAG_MISMATCH,
+          rpcOpts: ENGINE_RPC_OPTS.wc_sessionPropose.autoReject,
+        });
+      } else if (method === "wc_sessionAuthenticate") {
+        // Answered like any refused authenticate request: on the response topic, to its key.
+        const receiverPublicKey = (payload.params as any)?.requester?.publicKey;
+        if (typeof receiverPublicKey !== "string") return true;
+        const senderPublicKey = await this.client.core.crypto.generateKeyPair();
+        await this.sendError({
+          id: payload.id,
+          topic,
+          error: TAG_MISMATCH,
+          encodeOpts: { type: TYPE_1, receiverPublicKey, senderPublicKey },
+          rpcOpts: ENGINE_RPC_OPTS.wc_sessionAuthenticate.autoReject,
+        });
+      } else {
+        await this.sendError({ id: payload.id, topic, error: TAG_MISMATCH });
+      }
+    } catch (error) {
+      this.client.logger.error(error);
+    }
+    return true;
   };
 
   private onRelayEventResponse: EnginePrivate["onRelayEventResponse"] = async (event) => {

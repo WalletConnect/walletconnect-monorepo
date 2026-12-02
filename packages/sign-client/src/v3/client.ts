@@ -453,6 +453,16 @@ export class V3Client {
           reason: e.reason,
         });
         break;
+      case "tag_mismatch":
+        this.dispatch("tag_mismatch", {
+          topic: e.topic,
+          ...(e.id != null && { id: e.id }),
+          ...(e.method != null && { method: e.method }),
+          tag: e.tag,
+          expectedTag: e.expectedTag,
+          reason: "tag_mismatch",
+        });
+        break;
       case "session_delete":
         this.sessions.delete(e.topic);
         if (e.reason === "expired") this.dispatch("session_expire", { topic: e.topic });
