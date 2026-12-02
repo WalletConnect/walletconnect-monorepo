@@ -20,6 +20,12 @@ const provider = await UniversalProvider.init({
     icons: ["https://avatars.githubusercontent.com/u/37784886"],
   },
   client: undefined, // optional instance of @walletconnect/sign-client
+  // optional, Verify v4: signs the proposal and every request (ignored when `client` is provided)
+  appSignature: {
+    callback: async ({ requestJson, cnx }) => ({
+      appSignature: await fetchAppSignatureFromYourBackend({ requestJson, cnx }),
+    }),
+  },
 });
 
 //  create sub providers for each namespace/chain

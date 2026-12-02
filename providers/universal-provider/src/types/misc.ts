@@ -26,6 +26,12 @@ export interface UniversalProviderOpts extends SignClientTypes.Options {
   name?: string;
   disableProviderPing?: boolean;
   session?: SessionTypes.Struct;
+  /**
+   * Verify v4: signs the session proposal and every request with the app's App Signature, so
+   * wallets can show the app's verified domain. Passed to `SignClient.init`. Ignored when
+   * `client` is provided: set it on that client instead.
+   */
+  appSignature?: SignClientTypes.Options["appSignature"];
 }
 
 export type Metadata = SignClientTypes.Metadata;
