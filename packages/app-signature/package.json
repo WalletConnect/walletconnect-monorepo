@@ -1,0 +1,58 @@
+{
+  "name": "@walletconnect/app-signature",
+  "description": "Server-side helper for Verify v4 App Signatures: sign an app's WalletConnect requests on its backend, with a policy",
+  "version": "0.1.0",
+  "private": true,
+  "author": "WalletConnect, Inc. <walletconnect.com>",
+  "homepage": "https://github.com/walletconnect/walletconnect-monorepo/",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/types/index.d.ts",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.cjs"
+    }
+  },
+  "bin": {
+    "wc-app-signature": "bin/wc-app-signature.js"
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "walletconnect",
+    "verify",
+    "app-signature",
+    "es256",
+    "jwt"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build:pre": "npm run clean",
+    "build:types": "tsc",
+    "build:source": "rollup --config rollup.config.js",
+    "build": "npm run build:pre; npm run build:source; npm run build:types",
+    "test": "vitest run --dir test --reporter=verbose",
+    "lint": "eslint -c '../../.eslintrc' --fix './src/**/*.ts'",
+    "prettier": "prettier --check '{src,test}/**/*.{js,ts,jsx,tsx}'",
+    "prettier:write": "prettier --write '{src,test}/**/*.{js,ts,jsx,tsx}'"
+  },
+  "devDependencies": {
+    "@noble/curves": "1.9.7",
+    "@walletconnect/utils": "2.26.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WalletConnect/walletconnect-monorepo.git",
+    "directory": "packages/app-signature"
+  }
+}
