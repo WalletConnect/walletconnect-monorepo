@@ -109,6 +109,15 @@ describe("createAppSigner", () => {
     expect((await refusal(signer().sign({ requestJson: ping, cnx: bindingPub, user }))).code).toBe(
       "connection_mismatch",
     );
+    // A connectionId is the Relay's region digit then a u64: it can start with 0, up to 21 digits.
+    for (const cnx of ["09178356979748733185", "118446744073709551615", "212"]) {
+      await signer().sign({ requestJson: ping, cnx, user });
+    }
+    for (const cnx of ["0x12", "1a", "2184467440737095516150", "-12", "1 2"]) {
+      expect((await refusal(signer().sign({ requestJson: ping, cnx, user }))).code).toBe(
+        "connection_mismatch",
+      );
+    }
     // Sign v2 (no cnx) only when allowed
     await signer().sign({ requestJson: ping, user });
     expect(

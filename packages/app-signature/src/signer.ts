@@ -156,8 +156,11 @@ export interface AppSigner<User = unknown> {
   readonly kid?: string;
 }
 
-/** A Sign v3 connectionId: a decimal u64. */
-const CONNECTION_ID = /^(0|[1-9][0-9]{0,19})$/;
+/**
+ * A Sign v3 connectionId: the Relay's region digit followed by a decimal u64, so it can start with
+ * `0` (e.g. `09178356979748733185`): 1 to 21 digits.
+ */
+const CONNECTION_ID = /^[0-9]{1,21}$/;
 /** A bindingPub: base64url without padding, a 32- or 33-byte key. */
 const BINDING_PUB = /^[A-Za-z0-9_-]{43,44}$/;
 

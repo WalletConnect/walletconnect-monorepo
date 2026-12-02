@@ -22,7 +22,7 @@ export interface AppSignatureClaims {
   sub: string;
   /** Unix seconds. */
   exp: number;
-  /** Sign v3: the connection (a decimal connectionId, or the proposal's base64url bindingPub). */
+  /** Sign v3: the connection (a decimal connectionId, which can start with 0, or the proposal's base64url bindingPub). */
   cnx?: string;
 }
 
