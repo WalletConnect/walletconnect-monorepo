@@ -167,6 +167,8 @@ export class HttpConnection implements IJsonRpcConnection {
   private sending = 0;
   private sendQueue: (() => void)[] = [];
   private readLines: LineReader = isReactNative() ? xhrLines : fetchLines;
+  // messages of a first poll arrive with its config line, before the provider listens
+  private held: unknown[] = [];
 
   constructor(private opts: HttpConnectionOptions) {
     const [base, existingQuery = ""] = toHttpUrl(opts.url).split("?");
@@ -179,6 +181,7 @@ export class HttpConnection implements IJsonRpcConnection {
 
   public on(event: string, listener: any) {
     this.events.on(event, listener);
+    if (event === "payload") this.held.splice(0).forEach((payload) => this.emitPayload(payload));
   }
 
   public once(event: string, listener: any) {
@@ -473,11 +476,16 @@ export class HttpConnection implements IJsonRpcConnection {
     if (wasOpen) this.events.emit("close");
   }
 
+  private emitPayload(payload: unknown) {
+    if (this.events.listenerCount("payload") > 0) this.events.emit("payload", payload);
+    else this.held.push(payload);
+  }
+
   private onEvents(events: any[]) {
     events.forEach((event) => {
       if (event?.type !== RELAYER_HTTP_EVENT_MESSAGE) return;
       const { topic, message, publishedAt, tag, attestation } = event;
-      this.events.emit("payload", {
+      this.emitPayload({
         id: payloadId(),
         jsonrpc: "2.0",
         method: "irn_subscription",
