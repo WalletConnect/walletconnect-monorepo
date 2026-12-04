@@ -2177,12 +2177,16 @@ export class Engine extends IEngine {
   };
 
   /**
-   * Drops a relay-delivered request whose envelope tag isn't its method's request tag (per
-   * `ENGINE_RPC_OPTS`, e.g. `wc_sessionRequest` ↔ 1108), and answers it with a `tag_mismatch`
-   * error. A missing tag counts as a mismatch. On Sign v2 the Relay can't read the encrypted
-   * method, so it decides from the tag whether a message must carry an App Signature; without this
-   * check an app could send an unsigned `wc_sessionRequest` under another tag (e.g. 1109) and get
-   * past the Relay's Require App Signatures.
+   * Checks that a relay-delivered request came under its method's request tag (per
+   * `ENGINE_RPC_OPTS`, e.g. `wc_sessionRequest` ↔ 1108). A missing tag counts as a mismatch. On
+   * Sign v2 the Relay can't read the encrypted method, so it decides from the tag whether a
+   * message must carry an App Signature; without this check an app could send an unsigned
+   * `wc_sessionRequest` under another tag (e.g. 1109) and get past the Relay's Require App
+   * Signatures.
+   *
+   * Per the client's `tagCheck`: `off` skips the check; `observe` (the default) fires
+   * `tag_mismatch`, logs it at debug and lets the request through; `enforce` fires `tag_mismatch`,
+   * answers the request with a `tag_mismatch` error and drops it. Returns whether it was dropped.
    *
    * Only relay-delivered requests are checked: link mode requests skip the Relay and carry no tag.
    * Responses aren't checked: they're matched to our own requests by id. Methods outside the table
@@ -2190,6 +2194,8 @@ export class Engine extends IEngine {
    */
   private dropOnTagMismatch = async (event: EngineTypes.EventCallback<JsonRpcRequest>) => {
     const { topic, payload, transportType, tag } = event;
+    const tagCheck = this.client.tagCheck ?? "observe";
+    if (tagCheck === "off") return false;
     if (transportType === TRANSPORT_TYPES.link_mode) return false;
     const method = payload.method as JsonRpcTypes.WcMethod;
     const opts = Object.prototype.hasOwnProperty.call(ENGINE_RPC_OPTS, method)
@@ -2199,9 +2205,10 @@ export class Engine extends IEngine {
     const expectedTag = opts.req.tag;
     if (expectedTag === undefined || tag === expectedTag) return false;
 
-    this.client.logger.warn(
-      `processRequest() -> ${method} ${payload.id} on ${topic} came under tag ${tag}, not ${expectedTag}: dropped (tag_mismatch)`,
-    );
+    const enforce = tagCheck === "enforce";
+    const log = `processRequest() -> ${method} ${payload.id} on ${topic} came under tag ${tag}, not ${expectedTag}: ${enforce ? "dropped" : "observed"} (tag_mismatch)`;
+    if (enforce) this.client.logger.warn(log);
+    else this.client.logger.debug(log);
     this.client.events.emit("tag_mismatch", {
       topic,
       id: payload.id,
@@ -2210,6 +2217,7 @@ export class Engine extends IEngine {
       expectedTag,
       reason: "tag_mismatch",
     });
+    if (!enforce) return false;
     try {
       if (method === "wc_sessionPropose") {
         await this.sendError({

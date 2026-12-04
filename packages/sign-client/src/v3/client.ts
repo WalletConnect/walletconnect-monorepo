@@ -29,6 +29,8 @@ export interface V3ClientOptions {
   appSignature?: Verify.AppSignatureOptions;
   /** Verify v4, wallet: the identity statement keys to trust, replacing the built-in list. */
   verifyStatementKeys?: SignClientTypes.Options["verifyStatementKeys"];
+  /** Verify v4, wallet: what to do with a request under another method's tag. SDK default: observe. */
+  tagCheck?: SignClientTypes.TagCheck;
 }
 
 // The SDK's own shapes, as its JSON interface returns them.
@@ -257,6 +259,7 @@ export class V3Client {
       metadata: this.opts.metadata,
       storagePrefix: STORAGE_PREFIX + (this.opts.customStoragePrefix ?? ""),
       ...(this.opts.verifyStatementKeys && { statementKeys: this.opts.verifyStatementKeys }),
+      ...(this.opts.tagCheck && { tagCheck: this.opts.tagCheck }),
     };
     const kv = this.opts.storage;
     // v2's KeyValueStorage parses the values it returns and turns "/" and "\" in keys into ":".

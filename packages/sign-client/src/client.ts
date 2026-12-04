@@ -53,6 +53,7 @@ export class SignClient extends ISignClient {
   public signConfig?: ISignClient["signConfig"];
   public readonly appSignature?: SignClientTypes.Options["appSignature"];
   public readonly verifyStatementKeys?: SignClientTypes.Options["verifyStatementKeys"];
+  public readonly tagCheck: SignClientTypes.TagCheck;
 
   private v3?: V3Client;
   // v3 offers that lost to v2: a session that still arrives on one is closed
@@ -73,6 +74,7 @@ export class SignClient extends ISignClient {
     this.signConfig = opts?.signConfig;
     this.appSignature = opts?.appSignature;
     this.verifyStatementKeys = opts?.verifyStatementKeys;
+    this.tagCheck = opts?.tagCheck ?? "observe";
 
     const logger = createLogger({
       logger: opts?.logger || SIGN_CLIENT_DEFAULT.logger,
@@ -338,6 +340,7 @@ export class SignClient extends ISignClient {
           customStoragePrefix: this.core.customStoragePrefix.replace(/^:/, ""),
           appSignature: this.appSignature,
           verifyStatementKeys: this.verifyStatementKeys,
+          tagCheck: this.tagCheck,
         },
         this.onV3Event,
       );

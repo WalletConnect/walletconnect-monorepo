@@ -28,6 +28,7 @@ const provider = await EthereumProvider.init({
   client, // OPTIONAL existing @walletconnect/sign-client instance to reuse instead of creating a new one
   core, // OPTIONAL existing @walletconnect/core instance to share (ignored when `client` is provided)
   appSignature, // OPTIONAL Verify v4: { callback } that returns the App Signature JWT (ignored when `client` is provided)
+  tagCheck, // OPTIONAL Verify v4: "off" | "observe" (default) | "enforce", for a request under another method's tag (ignored when `client` is provided)
 });
 ```
 

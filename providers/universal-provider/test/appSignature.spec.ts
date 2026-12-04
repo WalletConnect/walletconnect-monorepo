@@ -20,4 +20,15 @@ describe("UniversalProvider appSignature", () => {
     expect(init).toHaveBeenCalledTimes(1);
     expect(init.mock.calls[0][0]?.appSignature).toBe(appSignature);
   });
+
+  it("passes tagCheck to SignClient.init", async () => {
+    const stop = new Error("stop after SignClient.init");
+    const init = vi.spyOn(SignClient, "init").mockRejectedValue(stop);
+
+    await expect(UniversalProvider.init({ projectId: "test", tagCheck: "enforce" })).rejects.toBe(
+      stop,
+    );
+
+    expect(init.mock.calls[0][0]?.tagCheck).toBe("enforce");
+  });
 });

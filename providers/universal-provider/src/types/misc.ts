@@ -32,6 +32,12 @@ export interface UniversalProviderOpts extends SignClientTypes.Options {
    * `client` is provided: set it on that client instead.
    */
   appSignature?: SignClientTypes.Options["appSignature"];
+  /**
+   * Verify v4: what to do with a request that came under another method's tag: `off`, `observe`
+   * (the default) or `enforce`. Passed to `SignClient.init`. Ignored when `client` is provided:
+   * set it on that client instead.
+   */
+  tagCheck?: SignClientTypes.Options["tagCheck"];
 }
 
 export type Metadata = SignClientTypes.Metadata;

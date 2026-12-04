@@ -746,10 +746,11 @@ describe("Sign v2: a request must come under its method's tag", () => {
   const topic = "c".repeat(64);
   let nextId = 1759313100123000;
 
-  /** A client that decrypts whatever `deliver` hands it. */
-  const client = () => {
+  /** A client that decrypts whatever `deliver` hands it, with `tagCheck` (enforce by default). */
+  const client = (opts: { tagCheck?: string } = { tagCheck: "enforce" }) => {
     let plaintext = "";
     const c: any = {
+      tagCheck: opts.tagCheck,
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
       signConfig: { disableRequestQueue: true },
       auth: { authKeys: { keys: [] } },
@@ -903,6 +904,49 @@ describe("Sign v2: a request must come under its method's tag", () => {
     expect(engine.sendError).toHaveBeenCalledWith(
       expect.objectContaining({ id: bad.id, error: TAG_MISMATCH }),
     );
+  });
+
+  it("observe (and an unset tagCheck) fires tag_mismatch and still shows the request", async () => {
+    for (const tagCheck of ["observe", undefined]) {
+      const { client: c, engine, deliver, shown } = client({ tagCheck });
+      const request = sessionRequest();
+      await deliver(request, 1109);
+      expect(shown()).toEqual([request.id]);
+      expect(engine.sendError).not.toHaveBeenCalled();
+      expect(c.events.emit).toHaveBeenCalledWith("tag_mismatch", {
+        topic,
+        id: request.id,
+        method: "wc_sessionRequest",
+        tag: 1109,
+        expectedTag: 1108,
+        reason: "tag_mismatch",
+      });
+      expect(c.logger.debug).toHaveBeenCalledWith(
+        expect.stringContaining("observed (tag_mismatch)"),
+      );
+      expect(c.logger.warn).not.toHaveBeenCalled();
+
+      // A ping under another tag, or none, is handled too.
+      const ping = formatJsonRpcRequest("wc_sessionPing", {}, nextId++);
+      await deliver(ping, undefined);
+      expect(engine.onSessionPingRequest).toHaveBeenCalledOnce();
+      expect(engine.sendError).not.toHaveBeenCalled();
+    }
+  });
+
+  it("off skips the check", async () => {
+    const { client: c, engine, deliver, shown } = client({ tagCheck: "off" });
+    const request = sessionRequest();
+    await deliver(request, 1109);
+    expect(shown()).toEqual([request.id]);
+    expect(engine.sendError).not.toHaveBeenCalled();
+    expect(c.events.emit).not.toHaveBeenCalledWith("tag_mismatch", expect.anything());
+    expect(c.logger.debug).not.toHaveBeenCalledWith(expect.stringContaining("tag_mismatch"));
+  });
+
+  it("defaults tagCheck to observe on SignClient", () => {
+    expect(new SignClient({ projectId: "test" }).tagCheck).toBe("observe");
+    expect(new SignClient({ projectId: "test", tagCheck: "enforce" }).tagCheck).toBe("enforce");
   });
 
   it("doesn't check link mode, which skips the Relay and has no tag", async () => {

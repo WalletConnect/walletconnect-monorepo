@@ -27,4 +27,20 @@ describe("EthereumProvider appSignature", () => {
     expect(init).toHaveBeenCalledTimes(1);
     expect(init.mock.calls[0][0]?.appSignature).toBe(appSignature);
   });
+
+  it("passes tagCheck to UniversalProvider.init", async () => {
+    const stop = new Error("stop after UniversalProvider.init");
+    const init = vi.spyOn(UniversalProvider, "init").mockRejectedValue(stop);
+
+    await expect(
+      EthereumProvider.init({
+        projectId: "test",
+        optionalChains: [1],
+        showQrModal: false,
+        tagCheck: "off",
+      }),
+    ).rejects.toBe(stop);
+
+    expect(init.mock.calls[0][0]?.tagCheck).toBe("off");
+  });
 });

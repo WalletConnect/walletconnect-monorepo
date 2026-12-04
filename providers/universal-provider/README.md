@@ -26,6 +26,9 @@ const provider = await UniversalProvider.init({
       appSignature: await fetchAppSignatureFromYourBackend({ requestJson, cnx }),
     }),
   },
+  // optional, Verify v4: "off" | "observe" (default) | "enforce", for a request that came under
+  // another method's tag (ignored when `client` is provided)
+  tagCheck: "observe",
 });
 
 //  create sub providers for each namespace/chain
