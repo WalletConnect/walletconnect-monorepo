@@ -33,11 +33,12 @@
   ],
   "scripts": {
     "lint": "eslint -c '../../.eslintrc' --fix './**/*.{js,ts,jsx,tsx}'",
-    "prettier": "prettier --check './**/*.{js,ts,jsx,tsx}'"
+    "prettier": "prettier --check './**/*.{js,ts,jsx,tsx}'",
+    "test": "vitest run --dir test"
   },
   "dependencies": {
     "fast-text-encoding": "1.0.6",
-    "react-native-url-polyfill": "2.0.0"
+    "react-native-url-polyfill": "4.0.0"
   },
   "peerDependencies": {
     "@react-native-async-storage/async-storage": "*",
@@ -63,5 +64,8 @@
   },
   "publishConfig": {
     "provenance": true
+  },
+  "devDependencies": {
+    "vitest": "3.2.7"
   }
 }
