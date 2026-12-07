@@ -7,7 +7,7 @@ import {
 import { hashPlaintext, isHostname, originHost } from "./encoding.js";
 import {
   type AppSignatureClaims,
-  type Es256Signer,
+  type Es384Signer,
   keySigner,
   MAX_LIFETIME_S,
   CLOCK_SKEW_S,
@@ -16,7 +16,7 @@ import {
 import {
   type AppSignaturePrivateJwk,
   type AppSignaturePublicJwk,
-  isP256PublicJwk,
+  isP384PublicJwk,
   publicJwkOf,
   toPrivateKey,
 } from "./keys.js";
@@ -84,8 +84,8 @@ export type AppSignatureKey =
   | AppSignaturePrivateJwk
   | JsonWebKey
   | {
-      /** Signs with ES256; see {@link Es256Signer}. */
-      sign: Es256Signer;
+      /** Signs with ES384; see {@link Es384Signer}. */
+      sign: Es384Signer;
       /**
        * The key's public JWK. Recommended: each signature is checked against it before it's
        * returned, so a misconfigured KMS key fails here, not at the Relay.
@@ -166,7 +166,7 @@ const BINDING_PUB = /^[A-Za-z0-9_-]{43,44}$/;
 
 /**
  * An App Signature signer for one app backend: checks each request, runs `policy` on it, and
- * signs it as an ES256 JWT with `iss`, `sub`, `exp` and (Sign v3) `cnx`.
+ * signs it as an ES384 JWT with `iss`, `sub`, `exp` and (Sign v3) `cnx`.
  */
 export function createAppSigner<User = unknown>(options: AppSignerOptions<User>): AppSigner<User> {
   const domains = Array.isArray(options.domain) ? [...options.domain] : [options.domain];
@@ -184,14 +184,14 @@ export function createAppSigner<User = unknown>(options: AppSignerOptions<User>)
   const maxBytes = options.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
 
-  let signer: Es256Signer;
+  let signer: Es384Signer;
   let publicJwk: AppSignaturePublicJwk | undefined;
   let kid = options.kid;
   const key = options.key as { sign?: unknown; publicJwk?: AppSignaturePublicJwk };
   if (key && typeof key.sign === "function" && typeof (key as KeyObject).export !== "function") {
-    signer = key.sign as Es256Signer;
+    signer = key.sign as Es384Signer;
     if (key.publicJwk !== undefined) {
-      if (!isP256PublicJwk(key.publicJwk)) throw new Error("publicJwk isn't a P-256 public JWK");
+      if (!isP384PublicJwk(key.publicJwk)) throw new Error("publicJwk isn't a P-384 public JWK");
       publicJwk = key.publicJwk;
     }
     kid ??= key.publicJwk?.kid;
@@ -204,7 +204,7 @@ export function createAppSigner<User = unknown>(options: AppSignerOptions<User>)
   const verifyKey =
     publicJwk &&
     createPublicKey({
-      key: { kty: "EC", crv: "P-256", x: publicJwk.x, y: publicJwk.y },
+      key: { kty: "EC", crv: "P-384", x: publicJwk.x, y: publicJwk.y },
       format: "jwk",
     });
 
@@ -334,7 +334,7 @@ export function createAppSigner<User = unknown>(options: AppSignerOptions<User>)
       if (verifyKey) {
         const [h, c, s] = appSignature.split(".");
         const ok = nodeVerify(
-          "sha256",
+          "sha384",
           Buffer.from(`${h}.${c}`, "ascii"),
           { key: verifyKey, dsaEncoding: "ieee-p1363" },
           Buffer.from(s, "base64url"),

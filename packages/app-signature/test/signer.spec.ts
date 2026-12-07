@@ -187,11 +187,11 @@ describe("createAppSigner", () => {
   });
 
   it("signs with a KMS callback, DER or raw, and checks it against publicJwk", async () => {
-    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
     const pub = privateKey.export({ format: "jwk" }) as any;
     const publicJwk = {
       kty: "EC" as const,
-      crv: "P-256" as const,
+      crv: "P-384" as const,
       x: pub.x,
       y: pub.y,
       kid: "kms-1",
@@ -201,8 +201,8 @@ describe("createAppSigner", () => {
       const kms = createAppSigner({
         domain: DOMAIN,
         key: {
-          // as AWS KMS Sign (MessageType RAW, ECDSA_SHA_256): DER
-          sign: async (input) => nodeSign("sha256", input, { key: privateKey, dsaEncoding }),
+          // as AWS KMS Sign (MessageType RAW, ECDSA_SHA_384): DER
+          sign: async (input) => nodeSign("sha384", input, { key: privateKey, dsaEncoding }),
           publicJwk,
         },
         policy: () => true,
@@ -217,7 +217,7 @@ describe("createAppSigner", () => {
       domain: DOMAIN,
       key: {
         sign: (input) =>
-          nodeSign("sha256", input, {
+          nodeSign("sha384", input, {
             key: createPrivateKey({ key: key.privateJwk as any, format: "jwk" }),
             dsaEncoding: "ieee-p1363",
           }),
@@ -235,20 +235,20 @@ describe("createAppSigner", () => {
     ).toThrow();
     expect(() => createAppSigner({ ...opts, key: key.publicJwk as any })).toThrow();
     const ed = generateKeyPairSync("ed25519").privateKey;
-    expect(() => createAppSigner({ ...opts, key: ed })).toThrow(/P-256/);
+    expect(() => createAppSigner({ ...opts, key: ed })).toThrow(/P-384/);
     expect(() => createAppSigner({ ...opts, policy: undefined as any })).toThrow(/policy/);
   });
 });
 
 describe("derToJose", () => {
   it("converts DER to r ‖ s", () => {
-    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
     for (let i = 0; i < 20; i++) {
       const data = Buffer.from(`m${i}`);
-      const der = nodeSign("sha256", data, { key: privateKey, dsaEncoding: "der" });
+      const der = nodeSign("sha384", data, { key: privateKey, dsaEncoding: "der" });
       const raw = derToJose(der);
-      expect(raw.length).toBe(64);
-      expect(verify("sha256", data, { key: publicKey, dsaEncoding: "ieee-p1363" }, raw)).toBe(true);
+      expect(raw.length).toBe(96);
+      expect(verify("sha384", data, { key: publicKey, dsaEncoding: "ieee-p1363" }, raw)).toBe(true);
     }
     expect(() => derToJose(Buffer.from([1, 2, 3]))).toThrow();
   });

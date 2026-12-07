@@ -31,7 +31,7 @@
     "walletconnect",
     "verify",
     "app-signature",
-    "es256",
+    "es384",
     "jwt"
   ],
   "sideEffects": false,

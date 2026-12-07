@@ -9,7 +9,7 @@ import { run } from "../src/cli.js";
 import {
   createAppSigner,
   generateAppSignatureKey,
-  isP256PublicJwk,
+  isP384PublicJwk,
   jwkThumbprint,
   publicJwkOf,
   txtRecordName,
@@ -21,9 +21,9 @@ import {
 const ORG = "wc_domain_verification_organization_0123456789abcdef0123456789abcdef";
 
 describe("keys", () => {
-  it("generates a P-256 key whose kid is its thumbprint, as the SDK computes it", () => {
+  it("generates a P-384 key whose kid is its thumbprint, as the SDK computes it", () => {
     const key = generateAppSignatureKey();
-    expect(isP256PublicJwk(key.publicJwk)).toBe(true);
+    expect(isP384PublicJwk(key.publicJwk)).toBe(true);
     expect(key.publicJwk).not.toHaveProperty("d");
     expect(key.kid).toBe(sdkThumbprint(key.publicJwk));
     expect(key.kid).toBe(jwkThumbprint(key.publicJwk));
@@ -32,7 +32,7 @@ describe("keys", () => {
   });
 
   it("gets the public JWK of a KeyObject or a JWK", () => {
-    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
     const a = publicJwkOf(privateKey, "x");
     const b = publicJwkOf(publicKey, "x");
     expect(a).toEqual(b);

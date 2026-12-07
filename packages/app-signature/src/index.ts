@@ -41,7 +41,7 @@ export {
   jwkThumbprint,
   publicJwkOf,
   toPrivateKey,
-  isP256PublicJwk,
+  isP384PublicJwk,
   wellKnownDocument,
   wellKnownUrl,
   txtRecordName,
@@ -70,7 +70,7 @@ export {
 } from "./jwt.js";
 export type {
   AppSignatureClaims,
-  Es256Signer,
+  Es384Signer,
   InvalidAppSignatureReason,
   VerificationKey,
   VerifyAppSignatureOptions,

@@ -8,19 +8,19 @@ import {
 } from "node:crypto";
 import { b64u, fromB64u, isHostname } from "./encoding.js";
 
-/** A P-256 public key as a JWK, as the domain publishes it. */
+/** A P-384 public key as a JWK, as the domain publishes it. */
 export interface AppSignaturePublicJwk {
   kty: "EC";
-  crv: "P-256";
+  crv: "P-384";
   x: string;
   y: string;
   /** Names the key in the JWT header, so the Relay tries only this key. */
   kid?: string;
-  alg?: "ES256";
+  alg?: "ES384";
   use?: "sig";
 }
 
-/** A P-256 private key as a JWK. Keep it secret: in a secret manager, never in the frontend. */
+/** A P-384 private key as a JWK. Keep it secret: in a secret manager, never in the frontend. */
 export interface AppSignaturePrivateJwk extends AppSignaturePublicJwk {
   d: string;
 }
@@ -47,20 +47,20 @@ export const MAX_DOCUMENT_ORGANIZATIONS = 32;
 export const MAX_DOCUMENT_PROJECTS = 256;
 const MAX_ID_LEN = 128;
 
-/** RFC 7638 thumbprint of a P-256 JWK: the `kid` a key gets when it names none. */
+/** RFC 7638 thumbprint (SHA-256) of a P-384 JWK: the `kid` a key gets when it names none. */
 export function jwkThumbprint(jwk: { crv: string; kty: string; x: string; y: string }): string {
   const canonical = JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y });
   return b64u(createHash("sha256").update(canonical, "utf8").digest());
 }
 
-/** Makes a P-256 key pair for App Signatures. `kid` defaults to the key's thumbprint. */
+/** Makes a P-384 key pair for App Signatures. `kid` defaults to the key's thumbprint. */
 export function generateAppSignatureKey(options: { kid?: string } = {}): GeneratedAppSignatureKey {
-  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
   const jwk = privateKey.export({ format: "jwk" }) as { x: string; y: string; d: string };
-  const base = { kty: "EC" as const, crv: "P-256" as const, x: jwk.x, y: jwk.y };
+  const base = { kty: "EC" as const, crv: "P-384" as const, x: jwk.x, y: jwk.y };
   const kid = options.kid ?? jwkThumbprint(base);
   checkKid(kid);
-  const publicJwk: AppSignaturePublicJwk = { ...base, kid, alg: "ES256", use: "sig" };
+  const publicJwk: AppSignaturePublicJwk = { ...base, kid, alg: "ES384", use: "sig" };
   return { kid, publicJwk, privateJwk: { ...publicJwk, d: jwk.d } };
 }
 
@@ -71,7 +71,7 @@ function checkKid(kid: string) {
 const isId = (s: string) => s.length > 0 && s.length <= MAX_ID_LEN && /^[\x21-\x7e]+$/.test(s);
 
 /**
- * A P-256 private key: a `KeyObject`, or a JWK with `d`. Throws for anything else, so a backend
+ * A P-384 private key: a `KeyObject`, or a JWK with `d`. Throws for anything else, so a backend
  * misconfigured with another curve or a public key fails at start, not at its first signature.
  */
 export function toPrivateKey(key: KeyObject | AppSignaturePrivateJwk | JsonWebKey): KeyObject {
@@ -79,11 +79,11 @@ export function toPrivateKey(key: KeyObject | AppSignaturePrivateJwk | JsonWebKe
     ? key
     : createPrivateKey({ key: key as JsonWebKey, format: "jwk" });
   if (object.type !== "private") throw new Error("the App Signature key must be a private key");
-  assertP256(object);
+  assertP384(object);
   return object;
 }
 
-/** The public JWK of a P-256 key (private or public), with `kid` when given. */
+/** The public JWK of a P-384 key (private or public), with `kid` when given. */
 export function publicJwkOf(
   key: KeyObject | AppSignaturePublicJwk | JsonWebKey,
   kid?: string,
@@ -91,10 +91,10 @@ export function publicJwkOf(
   const object = isKeyObject(key)
     ? key
     : createPublicKey({ key: stripPrivate(key as JsonWebKey), format: "jwk" });
-  assertP256(object);
+  assertP384(object);
   const pub = object.type === "public" ? object : createPublicKey(object);
   const jwk = pub.export({ format: "jwk" }) as { x: string; y: string };
-  const out: AppSignaturePublicJwk = { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y };
+  const out: AppSignaturePublicJwk = { kty: "EC", crv: "P-384", x: jwk.x, y: jwk.y };
   const name = kid ?? (isKeyObject(key) ? undefined : (key as { kid?: string }).kid);
   if (name !== undefined) {
     checkKid(name);
@@ -117,9 +117,9 @@ function isKeyObject(key: unknown): key is KeyObject {
   );
 }
 
-function assertP256(key: KeyObject) {
-  if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
-    throw new Error("the App Signature key must be an EC P-256 key (ES256)");
+function assertP384(key: KeyObject) {
+  if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "secp384r1") {
+    throw new Error("the App Signature key must be an EC P-384 key (ES384)");
   }
 }
 
@@ -220,15 +220,15 @@ function checkedDomain(domain: string): string {
   return domain;
 }
 
-/** A JWK's coordinates are a point on P-256. */
-export function isP256PublicJwk(jwk: unknown): jwk is AppSignaturePublicJwk {
+/** A JWK's coordinates are a point on P-384. Any other curve, P-256 included, is refused. */
+export function isP384PublicJwk(jwk: unknown): jwk is AppSignaturePublicJwk {
   const k = jwk as Partial<AppSignaturePublicJwk> | undefined;
-  if (k?.kty !== "EC" || k.crv !== "P-256" || typeof k.x !== "string" || typeof k.y !== "string") {
+  if (k?.kty !== "EC" || k.crv !== "P-384" || typeof k.x !== "string" || typeof k.y !== "string") {
     return false;
   }
-  if (fromB64u(k.x)?.length !== 32 || fromB64u(k.y)?.length !== 32) return false;
+  if (fromB64u(k.x)?.length !== 48 || fromB64u(k.y)?.length !== 48) return false;
   try {
-    createPublicKey({ key: { kty: "EC", crv: "P-256", x: k.x, y: k.y }, format: "jwk" });
+    createPublicKey({ key: { kty: "EC", crv: "P-384", x: k.x, y: k.y }, format: "jwk" });
     return true;
   } catch {
     return false;

@@ -12,7 +12,7 @@ import {
 const USAGE = `wc-app-signature: keys and domain set-up for Verify v4 App Signatures
 
   wc-app-signature keygen [--kid <kid>] [--out <dir>]
-      A new P-256 key. With --out, writes <dir>/<kid>.private.jwk.json (mode 600) and
+      A new P-384 key (ES384). With --out, writes <dir>/<kid>.private.jwk.json (mode 600) and
       <dir>/<kid>.public.jwk.json; without, prints both. Keep the private one secret.
 
   wc-app-signature document --org <verification id> [--org …] [--project <id> …]

@@ -26,7 +26,7 @@ It runs on Node 18 or later, with no runtime dependencies: it uses `node:crypto`
 Today a wallet learns who an app is from the app's own metadata, which any site can fake. With App Signatures:
 
 1. Your app's frontend asks your backend to sign each outgoing WalletConnect message. The SDK does this through a callback you provide.
-2. Your backend checks the message against your policy and signs it with your domain's private key. The result is a short-lived ES256 JWT:
+2. Your backend checks the message against your policy and signs it with your domain's private key. The result is a short-lived ES384 JWT (ECDSA on P-384 with SHA-384; ES256 is refused):
 
    | Claim | Value |
    |---|---|
@@ -53,7 +53,7 @@ npx wc-app-signature keygen --kid 2026-12 --out ./keys
 
 Or in code: `generateAppSignatureKey({ kid: "2026-12" })`. Put the private JWK in your secret manager and give it only to the signing backend, never to a frontend. Use one key per environment, and give each key a `kid` you can recognise later.
 
-To keep the key in a KMS instead (AWS KMS `ECC_NIST_P256`, Google Cloud KMS `EC_SIGN_P256_SHA256`, Azure Key Vault `P-256`), create it there and export its public key as a JWK (`publicJwkOf(createPublicKey(pem))`).
+To keep the key in a KMS instead (AWS KMS `ECC_NIST_P384`, Google Cloud KMS `EC_SIGN_P384_SHA384`, Azure Key Vault `P-384`), create it there and export its public key as a JWK (`publicJwkOf(createPublicKey(pem))`).
 
 ### 2. Publish the document and its TXT record
 
@@ -73,7 +73,7 @@ npx wc-app-signature document \
 - The document is `{ allowed_organizations, allowed_projects?, keys }`:
   - Up to 32 organisations. If another organisation already lists the domain, keep its ID.
   - Optionally, up to 256 project IDs.
-  - Up to 16 public P-256 JWKs. A key with a private member (`d`) makes WalletConnect refuse the whole document.
+  - Up to 16 public P-384 JWKs (`"kty": "EC"`, `"crv": "P-384"`, `"alg": "ES384"` if `alg` is set). P-256 keys are refused. A key with a private member (`d`) makes WalletConnect refuse the whole document.
 - You need both the file and the TXT record, at the first check and at every re-check. Changing what the domain vouches for then takes both your web host and your DNS.
 
 ### 3. Add the domain in the Dashboard, then wait 24 hours
@@ -162,7 +162,7 @@ const signer = createAppSigner({
   key: {
     sign: async (input) =>
       (await kms.send(new SignCommand({
-        KeyId: KEY_ARN, Message: input, MessageType: "RAW", SigningAlgorithm: "ECDSA_SHA_256",
+        KeyId: KEY_ARN, Message: input, MessageType: "RAW", SigningAlgorithm: "ECDSA_SHA_384",
       }))).Signature!,
     publicJwk: { ...PUBLIC_JWK, kid: "2026-12" }, // each signature is checked against it
   },
@@ -310,7 +310,7 @@ You get these on `POST /v3/...` as `403 { "error": …, "reason"? }`, on Sign v2
 | `reason` | Cause |
 |---|---|
 | `malformed` | Not a compact JWS, missing or mistyped `iss`, `sub` or `exp`, or longer than 4 KiB |
-| `unsupported_alg` | `alg` isn't `ES256` |
+| `unsupported_alg` | `alg` isn't `ES384` (ES256 included) |
 | `invalid_iss` | `iss` isn't a bare lowercase hostname: no scheme, port, path, uppercase or Unicode |
 | `expired` | `exp` passed more than 60 s ago. Check the backend's clock |
 | `exp_too_far` | `exp` is more than 10 minutes ahead. Use a shorter lifetime, or fix the clock |
@@ -347,7 +347,7 @@ The wallet SDK may report why: it logs a warning and emits `app_statement_invali
 | `txt_missing` | Add the TXT record at `_wc_domain_verify.<domain>`, and wait for DNS to propagate |
 | `txt_mismatch` | The TXT value isn't the hash of the bytes served. Your host may re-format or compress the file differently: hash what it serves (`curl -s https://<domain>/.well-known/wc-domain-verify.json \| npx wc-app-signature txt /dev/stdin`) |
 | `invalid_document` | Something other than the keys is malformed: an organisation ID's form, or the limits |
-| `invalid_keys` | A key isn't a P-256 public JWK, has a private member, or a `kid` names two keys |
+| `invalid_keys` | A key isn't a P-384 public JWK, has a private member, or a `kid` names two keys |
 | `organization_not_allowed` | Your organisation's verification ID isn't in `allowed_organizations` |
 | `domain_flagged` | WalletConnect flags the domain as a scam or look-alike. Its first verification waits for review |
 
@@ -375,7 +375,7 @@ These are `AppSignatureRefusedError` codes:
 | `evmTransactionRule(opts)`, `typedDataRule(opts)`, `personalSignRule(fn)` | Rules for `methods` |
 | `Policy`, `SigningContext` | Write your own: `(ctx) => true \| string \| false`. `ctx` has `kind` (`connect`, `request`, `session` or `response`), `method`, `message`, `walletMethod`, `walletParams`, `chainId`, `cnx`, `protocol`, `domain` and `user` |
 | `generateAppSignatureKey({ kid? })` | `{ kid, privateJwk, publicJwk }` |
-| `publicJwkOf(key, kid?)`, `toPrivateKey(key)`, `jwkThumbprint(jwk)`, `isP256PublicJwk(jwk)` | Key helpers |
+| `publicJwkOf(key, kid?)`, `toPrivateKey(key)`, `jwkThumbprint(jwk)`, `isP384PublicJwk(jwk)` | Key helpers |
 | `wellKnownDocument({ allowedOrganizations, allowedProjects?, keys })` | The document's exact text |
 | `txtRecordValue(document)`, `txtRecordName(domain)`, `wellKnownUrl(domain)` | Where to publish what |
 | `verifyAppSignature(jwt, { domains, requestJson?, cnx?, origin?, nowS? })` | The Relay's checks: `{ valid: true, claims, kid? }` or `{ valid: false, reason }` |

@@ -5,7 +5,7 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { b64u, fromB64u, hashPlaintext, isHostname, originHost } from "./encoding.js";
-import { type AppSignaturePublicJwk, isP256PublicJwk } from "./keys.js";
+import { type AppSignaturePublicJwk, isP384PublicJwk } from "./keys.js";
 
 /** The Relay accepts `exp` at most this far ahead, in seconds. */
 export const MAX_LIFETIME_S = 10 * 60;
@@ -13,6 +13,9 @@ export const MAX_LIFETIME_S = 10 * 60;
 export const CLOCK_SKEW_S = 60;
 /** The longest `appSignature` the Relay accepts, in bytes. */
 export const MAX_JWT_LENGTH = 4096;
+
+/** The App Signature JWS `alg`: ECDSA on P-384 with SHA-384. ES256 is refused. */
+export const ALG = "ES384";
 
 /** An App Signature's claims. */
 export interface AppSignatureClaims {
@@ -27,14 +30,14 @@ export interface AppSignatureClaims {
 }
 
 /**
- * Signs `signingInput` (the ASCII `<header>.<claims>`) with ES256. Returns the signature as raw
- * `r ‖ s` (64 bytes), or DER, which is converted. A KMS (AWS KMS `ECDSA_SHA_256`, Google Cloud KMS
- * `EC_SIGN_P256_SHA256`, Azure Key Vault `ES256`) signs here: hash `signingInput` with SHA-256 if
- * the KMS wants a digest.
+ * Signs `signingInput` (the ASCII `<header>.<claims>`) with ES384 (ECDSA P-384, SHA-384). Returns
+ * the signature as raw `r ‖ s` (96 bytes), or DER, which is converted. A KMS (AWS KMS
+ * `ECDSA_SHA_384` on an `ECC_NIST_P384` key, Google Cloud KMS `EC_SIGN_P384_SHA384`, Azure Key Vault
+ * `ES384`) signs here: hash `signingInput` with SHA-384 if the KMS wants a digest.
  */
-export type Es256Signer = (signingInput: Uint8Array) => Promise<Uint8Array> | Uint8Array;
+export type Es384Signer = (signingInput: Uint8Array) => Promise<Uint8Array> | Uint8Array;
 
-/** A raw `r ‖ s` ES256 signature from a DER `ECDSA-Sig-Value`. */
+/** A raw `r ‖ s` ES384 signature (96 bytes) from a DER `ECDSA-Sig-Value`. */
 export function derToJose(der: Uint8Array): Uint8Array {
   const buf = Buffer.from(der);
   const fail = () => {
@@ -49,40 +52,40 @@ export function derToJose(der: Uint8Array): Uint8Array {
     len = buf[i++];
   }
   if (len !== buf.length - i) fail();
-  const out = Buffer.alloc(64);
-  for (const offset of [0, 32]) {
+  const out = Buffer.alloc(96);
+  for (const offset of [0, 48]) {
     if (buf[i++] !== 0x02) fail();
     const n = buf[i++];
     let int = buf.subarray(i, i + n);
     i += n;
     if (int.length !== n) fail();
-    while (int.length > 32 && int[0] === 0) int = int.subarray(1);
-    if (int.length > 32) fail();
-    int.copy(out, offset + 32 - int.length);
+    while (int.length > 48 && int[0] === 0) int = int.subarray(1);
+    if (int.length > 48) fail();
+    int.copy(out, offset + 48 - int.length);
   }
   if (i !== buf.length) fail();
   return out;
 }
 
-/** A 64-byte `r ‖ s`, from either encoding. */
+/** A 96-byte `r ‖ s`, from either encoding. */
 export function joseSignature(signature: Uint8Array): Uint8Array {
-  if (signature.length === 64) return signature;
+  if (signature.length === 96) return signature;
   return derToJose(signature);
 }
 
-/** ES256 with a local private key, as `r ‖ s`. */
+/** ES384 with a local private key, as `r ‖ s`. */
 export const keySigner =
-  (key: KeyObject): Es256Signer =>
+  (key: KeyObject): Es384Signer =>
   (input) =>
-    nodeSign("sha256", input, { key, dsaEncoding: "ieee-p1363" });
+    nodeSign("sha384", input, { key, dsaEncoding: "ieee-p1363" });
 
-/** Encodes and signs a compact JWS: `{ alg: "ES256", typ: "JWT", kid? }` over `claims`. */
+/** Encodes and signs a compact JWS: `{ alg: "ES384", typ: "JWT", kid? }` over `claims`. */
 export async function signJwt(
   claims: AppSignatureClaims,
-  signer: Es256Signer,
+  signer: Es384Signer,
   kid?: string,
 ): Promise<string> {
-  const header = { alg: "ES256", typ: "JWT", ...(kid !== undefined && { kid }) };
+  const header = { alg: ALG, typ: "JWT", ...(kid !== undefined && { kid }) };
   const input = `${b64u(JSON.stringify(header))}.${b64u(JSON.stringify(claims))}`;
   const signature = joseSignature(await signer(Buffer.from(input, "ascii")));
   const jwt = `${input}.${b64u(signature)}`;
@@ -158,7 +161,8 @@ export function verifyAppSignature(
   if (!header || typeof header !== "object" || typeof header.alg !== "string") {
     return fail("malformed");
   }
-  if (header.alg !== "ES256") return fail("unsupported_alg");
+  // ES384 only: ES256 and every other `alg` are refused.
+  if (header.alg !== ALG) return fail("unsupported_alg");
   if (header.kid !== undefined && typeof header.kid !== "string") return fail("malformed");
   const claims = json(parts[1]);
   if (
@@ -172,7 +176,7 @@ export function verifyAppSignature(
     return fail("malformed");
   }
   const signature = fromB64u(parts[2]);
-  if (!signature || signature.length !== 64) return fail("malformed");
+  if (!signature || signature.length !== 96) return fail("malformed");
 
   if (!isHostname(claims.iss)) return fail("invalid_iss");
   if (claims.exp + CLOCK_SKEW_S <= now) return fail("expired");
@@ -198,10 +202,11 @@ export function verifyAppSignature(
   if (active.length === 0) return fail("key_not_yet_valid");
   const input = Buffer.from(`${parts[0]}.${parts[1]}`, "ascii");
   const by = active.find((k) => {
-    if (!isP256PublicJwk(k.jwk)) return false;
+    // P-384 only, and a key whose `alg` is anything but ES384 verifies nothing.
+    if (!isP384PublicJwk(k.jwk) || (k.jwk.alg !== undefined && k.jwk.alg !== ALG)) return false;
     const { kty, crv, x, y } = k.jwk;
     const key = createPublicKey({ key: { kty, crv, x, y }, format: "jwk" });
-    return nodeVerify("sha256", input, { key, dsaEncoding: "ieee-p1363" }, signature);
+    return nodeVerify("sha384", input, { key, dsaEncoding: "ieee-p1363" }, signature);
   });
   if (!by) return fail("bad_signature");
   const out: AppSignatureClaims = { iss: claims.iss, sub: claims.sub, exp: claims.exp };

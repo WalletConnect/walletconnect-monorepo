@@ -51,7 +51,7 @@ describe("the Relay's checks, with its test vectors", () => {
     });
     expect(claims.sub).toBe(hashPlaintext(RELAY.PAYLOAD));
     const header = JSON.parse(Buffer.from(appSignature.split(".")[0], "base64url").toString());
-    expect(header).toEqual({ alg: "ES256", typ: "JWT", kid: "k1" });
+    expect(header).toEqual({ alg: "ES384", typ: "JWT", kid: "k1" });
     expect(
       verifyAppSignature(appSignature, {
         domains: relayDomains,
@@ -66,7 +66,7 @@ describe("the Relay's checks, with its test vectors", () => {
   it("verifies a JWT made the way the Relay's tests make one (RFC 6979, serde_json)", () => {
     const jwt = relayStyleJwt(
       1,
-      { alg: "ES256", kid: "k1" },
+      { alg: "ES384", kid: "k1" },
       {
         iss: RELAY.DOMAIN,
         sub: hashPlaintext(RELAY.PAYLOAD),
@@ -84,7 +84,7 @@ describe("the Relay's checks, with its test vectors", () => {
     // signed by key 2: bad_signature, as rejects_a_bad_signature
     const other = relayStyleJwt(
       2,
-      { alg: "ES256", kid: "k1" },
+      { alg: "ES384", kid: "k1" },
       { iss: RELAY.DOMAIN, sub: hashPlaintext(RELAY.PAYLOAD), exp: RELAY.NOW + 300 },
     );
     expect(verifyAppSignature(other, { ...opts, cnx: undefined })).toEqual({
@@ -142,6 +142,40 @@ describe("the Relay's checks, with its test vectors", () => {
     expect(check(noKid).valid).toBe(true);
   });
 
+  it("refuses ES256 and P-256 keys: ES384 only", async () => {
+    const claims = {
+      iss: RELAY.DOMAIN,
+      sub: hashPlaintext(RELAY.PAYLOAD),
+      exp: RELAY.NOW + 300,
+      cnx: RELAY.CONNECTION,
+    };
+    const opts = {
+      requestJson: RELAY.PAYLOAD,
+      cnx: RELAY.CONNECTION,
+      nowS: RELAY.NOW,
+    };
+    // a valid ES256 JWT by a P-256 key the domain publishes
+    const p256 = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const p256Jwk = { ...(p256.publicKey.export({ format: "jwk" }) as any), kid: "k1" };
+    const es256 = jws(p256.privateKey, { alg: "ES256", kid: "k1" }, claims, "sha256");
+    expect(
+      verifyAppSignature(es256, { ...opts, domains: { [RELAY.DOMAIN]: [p256Jwk] } }),
+    ).toEqual({ valid: false, reason: "unsupported_alg" });
+    // an ES384 header over a P-256 signature: refused for its size
+    const mislabeled = jws(p256.privateKey, { alg: "ES384", kid: "k1" }, claims, "sha256");
+    expect(
+      verifyAppSignature(mislabeled, { ...opts, domains: { [RELAY.DOMAIN]: [p256Jwk] } }),
+    ).toEqual({ valid: false, reason: "malformed" });
+    // a P-384 key published with another alg verifies nothing
+    const good = relayStyleJwt(1, { alg: "ES384", kid: "k1" }, claims);
+    const es256Labeled = { ...relayKey(1, "k1").publicJwk, alg: "ES256" } as any;
+    expect(
+      verifyAppSignature(good, { ...opts, domains: { [RELAY.DOMAIN]: [es256Labeled] } }),
+    ).toEqual({ valid: false, reason: "bad_signature" });
+    // and the signer won't take a P-256 key
+    expect(() => relaySigner({ key: p256.privateKey })).toThrow(/P-384/);
+  });
+
   it("binds a proposal to its bindingPub", async () => {
     const { appSignature } = await relaySigner({
       policy: basicPolicy({ methods: {} }),
@@ -179,7 +213,7 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
   });
 
   it("makes a JWT a wallet accepts: sub, iss, and signed by a key the statement lists", async () => {
-    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
     const signer = createAppSigner({
       domain: "app.example.com",
       key: privateKey,
@@ -197,16 +231,16 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
       d?: string;
     };
     delete publicJwk.d;
-    const appJwk = { kty: "EC", crv: "P-256", x: publicJwk.x, y: publicJwk.y, kid: "app-1" };
+    const appJwk = { kty: "EC", crv: "P-384", x: publicJwk.x, y: publicJwk.y, kid: "app-1" };
     expect(jwkThumbprint(appJwk)).toBe(sdkThumbprint(appJwk));
 
     // WalletConnect's statement for the domain, signed by a statement key the wallet trusts.
-    const stmtKey = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+    const stmtKey = generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey;
     const stmtJwk = stmtKey.export({ format: "jwk" }) as any;
     const nowS = Math.floor(Date.now() / 1000);
     const statement = jws(
       stmtKey,
-      { alg: "ES256", typ: "wc-verify-statement+jwt", kid: "stmt-1" },
+      { alg: "ES384", typ: "wc-verify-statement+jwt", kid: "stmt-1" },
       {
         domain: "app.example.com",
         projectId: "0123456789abcdef0123456789abcdef",
@@ -218,7 +252,7 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
       },
     );
     const ctx = {
-      keys: { "stmt-1": { kty: "EC", crv: "P-256", x: stmtJwk.x, y: stmtJwk.y } },
+      keys: { "stmt-1": { kty: "EC", crv: "P-384", x: stmtJwk.x, y: stmtJwk.y } },
       nowS,
     };
     const verified = verifyStatement(statement, claims!.iss!, ctx);
@@ -228,7 +262,7 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
     // Another key's signature isn't the app's.
     const other = await createAppSigner({
       domain: "app.example.com",
-      key: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey,
+      key: generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey,
       kid: "app-1",
       policy: signAll,
     }).sign({ requestJson, user });
@@ -236,9 +270,14 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
   });
 });
 
-function jws(key: ReturnType<typeof createPrivateKey>, header: object, claims: object): string {
+function jws(
+  key: ReturnType<typeof createPrivateKey>,
+  header: object,
+  claims: object,
+  hash = "sha384",
+): string {
   const b = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const input = `${b(header)}.${b(claims)}`;
-  const sig = nodeSign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
+  const sig = nodeSign(hash, Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
   return `${input}.${sig.toString("base64url")}`;
 }
