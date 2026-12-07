@@ -244,8 +244,8 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
       { alg: "ES384", typ: "wc-verify-statement+jwt", kid: "stmt-1" },
       {
         domain: "app.example.com",
-        keys: [sdkThumbprint(appJwk)],
-        jwks: [appJwk],
+        // as the organization service lists it: kid the key's thumbprint, not the app's own
+        jwks: [{ ...appJwk, kid: sdkThumbprint(appJwk) }],
         isVerified: false,
         iat: nowS,
         exp: nowS + 600,
@@ -257,7 +257,17 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
     };
     const verified = verifyStatement(statement, claims!.iss!, ctx);
     if ("invalid" in verified) throw new Error(verified.invalid);
+    // signed under the app's own kid "app-1": every listed key is tried
     expect(isSignedByStatementKey(appSignature, verified.statement)).toBe(true);
+    // the statement rejects a listed key whose kid isn't its thumbprint
+    const mislabeled = jws(
+      stmtKey,
+      { alg: "ES384", typ: "wc-verify-statement+jwt", kid: "stmt-1" },
+      { domain: "app.example.com", jwks: [appJwk], isVerified: false, iat: nowS, exp: nowS + 600 },
+    );
+    expect(verifyStatement(mislabeled, claims!.iss!, ctx)).toEqual({
+      invalid: "statement_malformed",
+    });
 
     // Another key's signature isn't the app's.
     const other = await createAppSigner({
