@@ -62,10 +62,9 @@ function statementBy(key: TestKey, alg: string, appJwks: VerifyStatementJwk[]) {
     { alg, typ: "wc-verify-statement+jwt", kid: "stmt" },
     {
       domain: DOMAIN,
-      projectId: "c0ffee",
       keys: appJwks.map((k) => jwkThumbprint(k)),
       jwks: appJwks,
-      tier: "domain_verified",
+      isVerified: false,
       iat: nowS(),
       exp: nowS() + 600,
     },

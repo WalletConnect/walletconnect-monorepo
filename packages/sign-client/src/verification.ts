@@ -134,7 +134,6 @@ export function checkAppVerification(
     if (!jws) return { invalid: "statement_missing" };
     const result = verifyStatement(jws, claims.iss, ctx);
     if ("invalid" in result) return result;
-    if (result.statement.blocked) return { invalid: "statement_domain_blocked" };
     if (!isSignedByStatementKey(jwt, result.statement)) {
       return { invalid: "statement_app_key_mismatch" };
     }
@@ -143,7 +142,7 @@ export function checkAppVerification(
   if ("invalid" in checked) return { verification: screening, statementInvalid: checked.invalid };
 
   const st = checked.statement;
-  const isVerified = st.tier === "verified";
+  const { isVerified } = st;
   // A business name stands for Business verified: never without it.
   const organizationName = isVerified ? st.organizationName : undefined;
   const domain = asciiDomain(st.domain);

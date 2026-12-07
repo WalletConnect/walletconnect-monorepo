@@ -10,9 +10,10 @@ import { concat, fromString, toString } from "uint8arrays";
  *
  * The Relay forwards the statement verbatim as `appMetadata.statement` next to the app's JWT: a
  * compact JWS, ES384 or ML-DSA-44 ({@link VERIFY_ALGS}), header `typ` {@link VERIFY_STATEMENT_TYP} and `kid`, with claims `domain`,
- * `projectId`, `keys` (RFC 7638 thumbprints of the keys the app's organization may sign with),
- * `jwks` (those keys), `tier`, `name`, `organizationName`, `icon`, `registrableDomain`, `iconHash`, `isScam`,
- * `isSimilarTo`, `blocked`, `requireSignatures`, `iat` and `exp` (`iat` + 10 minutes). The same
+ * `keys` (RFC 7638 thumbprints of the keys the app's organization may sign with), `jwks` (those
+ * keys), `isVerified` (Business verified), `name`, `organizationName`, `icon`, `registrableDomain`,
+ * `iconHash`, `isScam`, `isSimilarTo`, `requireSignatures`, `iat` and `exp` (`iat` + 10 minutes).
+ * WalletConnect signs no statement for a blocked domain. The same
  * rules as the Sign v3 SDK's (yttrium `crates/sign-v3/src/protocol/statement.rs`).
  */
 export const VERIFY_STATEMENT_TYP = "wc-verify-statement+jwt";
@@ -64,8 +65,6 @@ export type VerifyStatementInvalidReason =
   | "statement_bad_signature"
   | "statement_expired"
   | "statement_domain_mismatch"
-  | "statement_project_mismatch"
-  | "statement_domain_blocked"
   | "statement_app_key_mismatch";
 
 /** A statement that checked out. */
@@ -76,14 +75,13 @@ export interface VerifiedStatement {
    * List. Undefined when the statement has none.
    */
   registrableDomain?: string;
-  projectId: string;
-  tier: string;
+  /** Business verified: WalletConnect reviewed the app's organization. */
+  isVerified: boolean;
   name?: string;
   organizationName?: string;
   icon?: string;
   isScam: boolean;
   isSimilarTo?: string;
-  blocked: boolean;
   /** The app's keys, each listed by thumbprint in `keys`. */
   jwks: VerifyPublicKey[];
 }
@@ -92,8 +90,6 @@ export interface VerifyStatementContext {
   keys: VerifyStatementKeys;
   /** Unix seconds. */
   nowS: number;
-  /** The app's project, when the SDK knows it. */
-  projectId?: string;
 }
 
 const b64u = (bytes: Uint8Array) => toString(bytes, "base64url");
@@ -251,10 +247,7 @@ function check(jwsText: string, iss: string, ctx: VerifyStatementContext): Verif
   if (c.exp + VERIFY_STATEMENT_CLOCK_SKEW_S <= ctx.nowS) throw new Invalid("statement_expired");
   const domain = str("domain");
   if (domain !== iss) throw new Invalid("statement_domain_mismatch");
-  const projectId = str("projectId");
-  if (ctx.projectId && ctx.projectId.toLowerCase() !== projectId.toLowerCase()) {
-    throw new Invalid("statement_project_mismatch");
-  }
+  if (typeof c.isVerified !== "boolean") throw new Invalid("statement_malformed");
   if (!Array.isArray(c.keys) || !c.keys.every((k) => typeof k === "string")) {
     throw new Invalid("statement_malformed");
   }
@@ -274,14 +267,12 @@ function check(jwsText: string, iss: string, ctx: VerifyStatementContext): Verif
   return {
     domain,
     registrableDomain: opt("registrableDomain"),
-    projectId,
-    tier: str("tier"),
+    isVerified: c.isVerified as boolean,
     name: opt("name"),
     organizationName: opt("organizationName"),
     icon: opt("icon"),
     isScam: flag("isScam"),
     isSimilarTo: opt("isSimilarTo"),
-    blocked: flag("blocked"),
     jwks,
   };
 }
