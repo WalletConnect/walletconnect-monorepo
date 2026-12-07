@@ -244,10 +244,9 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
       { alg: "ES384", typ: "wc-verify-statement+jwt", kid: "stmt-1" },
       {
         domain: "app.example.com",
-        projectId: "0123456789abcdef0123456789abcdef",
         keys: [sdkThumbprint(appJwk)],
         jwks: [appJwk],
-        tier: "domain_verified",
+        isVerified: false,
         iat: nowS,
         exp: nowS + 600,
       },
