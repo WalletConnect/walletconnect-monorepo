@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha256";
 import { p384 } from "@noble/curves/p384";
 import { sha384 } from "@noble/hashes/sha512";
+import { ml_dsa44 } from "@noble/post-quantum/ml-dsa";
 import { concat, fromString, toString } from "uint8arrays";
 
 /**
@@ -8,7 +9,7 @@ import { concat, fromString, toString } from "uint8arrays";
  * WalletConnect's organization service, so a wallet needn't trust the Relay for the app's identity.
  *
  * The Relay forwards the statement verbatim as `appMetadata.statement` next to the app's JWT: a
- * compact JWS, ES384, header `typ` {@link VERIFY_STATEMENT_TYP} and `kid`, with claims `domain`,
+ * compact JWS, ES384 or ML-DSA-44 ({@link VERIFY_ALGS}), header `typ` {@link VERIFY_STATEMENT_TYP} and `kid`, with claims `domain`,
  * `projectId`, `keys` (RFC 7638 thumbprints of the keys the app's organization may sign with),
  * `jwks` (those keys), `tier`, `name`, `organizationName`, `icon`, `registrableDomain`, `iconHash`, `isScam`,
  * `isSimilarTo`, `blocked`, `requireSignatures`, `iat` and `exp` (`iat` + 10 minutes). The same
@@ -19,12 +20,29 @@ export const VERIFY_STATEMENT_TYP = "wc-verify-statement+jwt";
 /** How long after its `exp` a statement is still accepted, in seconds. */
 export const VERIFY_STATEMENT_CLOCK_SKEW_S = 60;
 
-/** A P-384 public key as a JWK. Other members (`kid`, `alg`, `use`) are ignored. */
+/**
+ * The JWS `alg`s Verify v4 accepts, for the statement and the app's JWT: ES384 (ECDSA P-384,
+ * SHA-384, a 96-byte `r || s`) by an EC P-384 key, and ML-DSA-44 (RFC 9964: FIPS 204 pure
+ * ML-DSA-44, empty context, a 2420-byte signature) by an AKP key. Any other `alg`, ES256 included,
+ * is rejected.
+ */
+export const VERIFY_ALGS = ["ES384", "ML-DSA-44"] as const;
+export type VerifyAlg = (typeof VERIFY_ALGS)[number];
+
+const SIGNATURE_LENGTH: Record<VerifyAlg, number> = { ES384: 96, "ML-DSA-44": 2420 };
+const ML_DSA_44_PUBLIC_KEY_LENGTH = 1312;
+
+/**
+ * A public key as a JWK: EC P-384 (`crv`, `x`, `y`, and `alg` ES384 if any), or AKP ML-DSA-44
+ * (`alg` ML-DSA-44, `pub`). Other members (`kid`, `use`) are ignored.
+ */
 export interface VerifyStatementJwk {
   kty: string;
-  crv: string;
-  x: string;
-  y: string;
+  crv?: string;
+  x?: string;
+  y?: string;
+  alg?: string;
+  pub?: string;
   [member: string]: unknown;
 }
 
@@ -67,7 +85,7 @@ export interface VerifiedStatement {
   isSimilarTo?: string;
   blocked: boolean;
   /** The app's keys, each listed by thumbprint in `keys`. */
-  jwks: { kid?: string; publicKey: Uint8Array }[];
+  jwks: VerifyPublicKey[];
 }
 
 export interface VerifyStatementContext {
@@ -81,40 +99,71 @@ export interface VerifyStatementContext {
 const b64u = (bytes: Uint8Array) => toString(bytes, "base64url");
 const fromB64u = (s: string) => fromString(s.replace(/=+$/, ""), "base64url");
 
-/** RFC 7638 thumbprint of an EC JWK. */
-export function jwkThumbprint(jwk: { crv: string; kty: string; x: string; y: string }): string {
-  const canonical = JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y });
+/** A public key a signature can be checked against, and the one `alg` it verifies. */
+export interface VerifyPublicKey {
+  kid?: string;
+  alg: VerifyAlg;
+  /** P-384: the uncompressed point. ML-DSA-44: the 1312-byte public key. */
+  publicKey: Uint8Array;
+}
+
+/**
+ * RFC 7638 thumbprint of a JWK: base64url SHA-256 of its required members in lexicographic order.
+ * EC: `crv`, `kty`, `x`, `y`; AKP (RFC 9964): `alg`, `kty`, `pub`. Undefined for another `kty` or a
+ * member that isn't a string.
+ */
+export function jwkThumbprint(jwk: VerifyStatementJwk): string | undefined {
+  const str = (v: unknown) => typeof v === "string";
+  let canonical: string;
+  if (jwk.kty === "EC" && str(jwk.crv) && str(jwk.x) && str(jwk.y)) {
+    canonical = JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y });
+  } else if (jwk.kty === "AKP" && str(jwk.alg) && str(jwk.pub)) {
+    canonical = JSON.stringify({ alg: jwk.alg, kty: jwk.kty, pub: jwk.pub });
+  } else {
+    return undefined;
+  }
   return b64u(sha256(fromString(canonical, "utf8")));
 }
 
-/** The uncompressed point of a P-384 JWK, or undefined (for P-256 and any other curve too). */
-function publicKeyOf(jwk: unknown): Uint8Array | undefined {
+/**
+ * The key a JWK names: EC P-384 (an `alg`, if any, ES384) or AKP ML-DSA-44. Undefined for anything
+ * else, P-256 included.
+ */
+function publicKeyOf(jwk: unknown): Omit<VerifyPublicKey, "kid"> | undefined {
   const k = jwk as Partial<VerifyStatementJwk> | undefined;
-  if (k?.kty !== "EC" || k.crv !== "P-384" || typeof k.x !== "string" || typeof k.y !== "string") {
-    return undefined;
-  }
   try {
-    const x = fromB64u(k.x);
-    const y = fromB64u(k.y);
-    if (x.length !== 48 || y.length !== 48) return undefined;
-    const point = concat([new Uint8Array([0x04]), x, y]);
-    p384.ProjectivePoint.fromHex(point).assertValidity();
-    return point;
+    if (k?.kty === "EC") {
+      if (k.crv !== "P-384" || (k.alg !== undefined && k.alg !== "ES384")) return undefined;
+      if (typeof k.x !== "string" || typeof k.y !== "string") return undefined;
+      const x = fromB64u(k.x);
+      const y = fromB64u(k.y);
+      if (x.length !== 48 || y.length !== 48) return undefined;
+      const point = concat([new Uint8Array([0x04]), x, y]);
+      p384.ProjectivePoint.fromHex(point).assertValidity();
+      return { alg: "ES384", publicKey: point };
+    }
+    if (k?.kty === "AKP" && k.alg === "ML-DSA-44" && typeof k.pub === "string") {
+      const publicKey = fromB64u(k.pub);
+      if (publicKey.length !== ML_DSA_44_PUBLIC_KEY_LENGTH) return undefined;
+      return { alg: "ML-DSA-44", publicKey };
+    }
   } catch {
-    return undefined;
+    // not base64url, or not a point on the curve
   }
+  return undefined;
 }
 
 interface Jws {
   header: Record<string, unknown>;
+  alg: VerifyAlg;
   claims: Record<string, unknown>;
   signingInput: string;
   signature: Uint8Array;
 }
 
 /**
- * A compact ES384 JWS, undecoded signature checked for size only (96 bytes, r || s). Any other
- * `alg`, ES256 included, is rejected.
+ * A compact JWS whose `alg` is one of {@link VERIFY_ALGS}, its signature checked for size only.
+ * Any other `alg`, ES256 included, is rejected.
  */
 function splitJws(jws: string): Jws | undefined {
   const parts = jws.split(".");
@@ -126,18 +175,24 @@ function splitJws(jws: string): Jws | undefined {
     if (!header || typeof header !== "object" || !claims || typeof claims !== "object") {
       return undefined;
     }
-    if (header.alg !== "ES384" || signature.length !== 96) return undefined;
-    return { header, claims, signingInput: `${parts[0]}.${parts[1]}`, signature };
+    const alg = VERIFY_ALGS.find((a) => a === header.alg);
+    if (!alg || signature.length !== SIGNATURE_LENGTH[alg]) return undefined;
+    return { header, alg, claims, signingInput: `${parts[0]}.${parts[1]}`, signature };
   } catch {
     return undefined;
   }
 }
 
-function es384(jws: Jws, publicKey: Uint8Array): boolean {
+/** Is `jws` signed by `key`? A key of another algorithm than the JWS `alg` never verifies. */
+function verifies(jws: Jws, key: Omit<VerifyPublicKey, "kid">): boolean {
+  if (key.alg !== jws.alg) return false;
+  const input = fromString(jws.signingInput, "utf8");
   try {
-    return p384.verify(jws.signature, sha384(fromString(jws.signingInput, "utf8")), publicKey, {
-      lowS: false,
-    });
+    if (key.alg === "ES384") {
+      return p384.verify(jws.signature, sha384(input), key.publicKey, { lowS: false });
+    }
+    // FIPS 204 pure ML-DSA-44 with an empty context.
+    return ml_dsa44.verify(key.publicKey, input, jws.signature);
   } catch {
     return false;
   }
@@ -175,7 +230,7 @@ function check(jwsText: string, iss: string, ctx: VerifyStatementContext): Verif
     ? publicKeyOf(ctx.keys[jws.header.kid])
     : undefined;
   if (!trusted) throw new Invalid("statement_unknown_key");
-  if (!es384(jws, trusted)) throw new Invalid("statement_bad_signature");
+  if (!verifies(jws, trusted)) throw new Invalid("statement_bad_signature");
 
   const c = jws.claims;
   const str = (k: string) => {
@@ -207,19 +262,14 @@ function check(jwsText: string, iss: string, ctx: VerifyStatementContext): Verif
   const thumbprints = c.keys as string[];
   const jwks: VerifiedStatement["jwks"] = [];
   for (const jwk of c.jwks as Record<string, unknown>[]) {
-    if (
-      !jwk ||
-      typeof jwk !== "object" ||
-      ["kty", "crv", "x", "y"].some((m) => typeof jwk[m] !== "string")
-    ) {
+    if (!jwk || typeof jwk !== "object" || Array.isArray(jwk)) {
       throw new Invalid("statement_malformed");
     }
     // Only a key whose thumbprint the statement lists.
-    if (!thumbprints.includes(jwkThumbprint(jwk as unknown as VerifyStatementJwk))) continue;
-    const publicKey = publicKeyOf(jwk);
-    if (publicKey) {
-      jwks.push({ ...(typeof jwk.kid === "string" && { kid: jwk.kid }), publicKey });
-    }
+    const thumbprint = jwkThumbprint(jwk as VerifyStatementJwk);
+    if (!thumbprint || !thumbprints.includes(thumbprint)) continue;
+    const key = publicKeyOf(jwk);
+    if (key) jwks.push({ ...(typeof jwk.kid === "string" && { kid: jwk.kid }), ...key });
   }
   return {
     domain,
@@ -246,5 +296,5 @@ export function isSignedByStatementKey(jwt: string, statement: VerifiedStatement
   const kid = typeof jws.header.kid === "string" ? jws.header.kid : undefined;
   return statement.jwks
     .filter((k) => !kid || !k.kid || k.kid === kid)
-    .some((k) => es384(jws, k.publicKey));
+    .some((k) => verifies(jws, k));
 }
