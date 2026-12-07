@@ -100,8 +100,8 @@ describe("Verify v4 on Sign v2: what the app signs", () => {
 });
 
 // Verify v4 statements: a test WalletConnect key the wallet trusts, and the app's key.
-const statementKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
-const appKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const statementKey = generateKeyPairSync("ec", { namedCurve: "P-384" });
+const appKey = generateKeyPairSync("ec", { namedCurve: "P-384" });
 const publicJwk = (k: KeyObject) => {
   const { kty, crv, x, y } = k.export({ format: "jwk" }) as Record<string, string>;
   return { kty, crv, x, y };
@@ -109,14 +109,14 @@ const publicJwk = (k: KeyObject) => {
 const TRUSTED = { "test-statement-1": publicJwk(statementKey.publicKey) };
 const enc = (v: object | string) =>
   Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
-const es256 = (key: KeyObject, header: object, claims: object) => {
+const jws = (key: KeyObject, header: object, claims: object, hash = "sha384") => {
   const input = `${enc(header)}.${enc(claims)}`;
-  const sig = sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
+  const sig = sign(hash, Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
   return `${input}.${sig.toString("base64url")}`;
 };
 /** An App Signature by the app key. */
 const appJwt = (claims: object, key: KeyObject = appKey.privateKey) =>
-  es256(key, { alg: "ES256", kid: "app-1" }, claims);
+  jws(key, { alg: "ES384", kid: "app-1" }, claims);
 const nowS = () => Math.floor(Date.now() / 1000);
 /** A valid statement's claims for `domain`: Business verified as "App" by "Example Inc.". */
 const statementClaims = (domain: string, over: object = {}) => {
@@ -144,7 +144,7 @@ const statementOf = (
   claims: object,
   key: KeyObject = statementKey.privateKey,
   kid = "test-statement-1",
-) => es256(key, { alg: "ES256", typ: "wc-verify-statement+jwt", kid }, claims);
+) => jws(key, { alg: "ES384", typ: "wc-verify-statement+jwt", kid }, claims);
 const ctx = () => statementContext(TRUSTED);
 
 describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
@@ -212,7 +212,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
     const tampered = [h, enc(statementClaims(DOMAIN, { name: "Bank" })), sig].join(".");
     expect(reason({ statement: tampered })).toBe("statement_bad_signature");
     // signed by a key the wallet doesn't trust, under a trusted kid or another one
-    const other = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+    const other = generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey;
     expect(reason({ statement: statementOf(statementClaims(DOMAIN), other) })).toBe(
       "statement_bad_signature",
     );
@@ -230,7 +230,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
       "statement_domain_blocked",
     );
     // the app's JWT signed by a key the statement doesn't list: sub still checks out
-    const stranger = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+    const stranger = generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey;
     const checked = checkAppVerification(
       { ...signed(), ...warnings, appSignature: appJwt(bound, stranger) },
       plaintext,
@@ -238,6 +238,45 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
       ctx(),
     );
     expect(checked).toEqual({
+      verification: { isVerified: false, ...warnings },
+      statementInvalid: "statement_app_key_mismatch",
+    });
+    // ES256 is never accepted: not for the statement, even under a trusted P-256 key ...
+    const p256 = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const es256Statement = jws(
+      p256.privateKey,
+      { alg: "ES256", typ: "wc-verify-statement+jwt", kid: "p256" },
+      statementClaims(DOMAIN),
+      "sha256",
+    );
+    expect(
+      checkAppVerification(
+        { ...signed(), ...warnings, statement: es256Statement },
+        plaintext,
+        false,
+        statementContext({ ...TRUSTED, p256: publicJwk(p256.publicKey) }),
+      ),
+    ).toEqual({
+      verification: { isVerified: false, ...warnings },
+      statementInvalid: "statement_malformed",
+    });
+    // ... nor for the app's JWT, even when the statement lists its P-256 key
+    const p256Jwk = publicJwk(p256.publicKey);
+    const listsP256 = statementOf(
+      statementClaims(DOMAIN, {
+        keys: [jwkThumbprint(p256Jwk)],
+        jwks: [{ ...p256Jwk, kid: "app-1" }],
+      }),
+    );
+    const es256App = jws(p256.privateKey, { alg: "ES256", kid: "app-1" }, bound, "sha256");
+    expect(
+      checkAppVerification(
+        { ...signed(), ...warnings, statement: listsP256, appSignature: es256App },
+        plaintext,
+        false,
+        ctx(),
+      ),
+    ).toEqual({
       verification: { isVerified: false, ...warnings },
       statementInvalid: "statement_app_key_mismatch",
     });

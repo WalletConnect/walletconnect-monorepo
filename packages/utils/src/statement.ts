@@ -1,5 +1,6 @@
 import { sha256 } from "@noble/hashes/sha256";
-import { p256 } from "@noble/curves/p256";
+import { p384 } from "@noble/curves/p384";
+import { sha384 } from "@noble/hashes/sha512";
 import { concat, fromString, toString } from "uint8arrays";
 
 /**
@@ -7,7 +8,7 @@ import { concat, fromString, toString } from "uint8arrays";
  * WalletConnect's organization service, so a wallet needn't trust the Relay for the app's identity.
  *
  * The Relay forwards the statement verbatim as `appMetadata.statement` next to the app's JWT: a
- * compact JWS, ES256, header `typ` {@link VERIFY_STATEMENT_TYP} and `kid`, with claims `domain`,
+ * compact JWS, ES384, header `typ` {@link VERIFY_STATEMENT_TYP} and `kid`, with claims `domain`,
  * `projectId`, `keys` (RFC 7638 thumbprints of the keys the app's organization may sign with),
  * `jwks` (those keys), `tier`, `name`, `organizationName`, `icon`, `registrableDomain`, `iconHash`, `isScam`,
  * `isSimilarTo`, `blocked`, `requireSignatures`, `iat` and `exp` (`iat` + 10 minutes). The same
@@ -18,7 +19,7 @@ export const VERIFY_STATEMENT_TYP = "wc-verify-statement+jwt";
 /** How long after its `exp` a statement is still accepted, in seconds. */
 export const VERIFY_STATEMENT_CLOCK_SKEW_S = 60;
 
-/** A P-256 public key as a JWK. Other members (`kid`, `alg`, `use`) are ignored. */
+/** A P-384 public key as a JWK. Other members (`kid`, `alg`, `use`) are ignored. */
 export interface VerifyStatementJwk {
   kty: string;
   crv: string;
@@ -86,18 +87,18 @@ export function jwkThumbprint(jwk: { crv: string; kty: string; x: string; y: str
   return b64u(sha256(fromString(canonical, "utf8")));
 }
 
-/** The uncompressed point of a P-256 JWK, or undefined. */
+/** The uncompressed point of a P-384 JWK, or undefined (for P-256 and any other curve too). */
 function publicKeyOf(jwk: unknown): Uint8Array | undefined {
   const k = jwk as Partial<VerifyStatementJwk> | undefined;
-  if (k?.kty !== "EC" || k.crv !== "P-256" || typeof k.x !== "string" || typeof k.y !== "string") {
+  if (k?.kty !== "EC" || k.crv !== "P-384" || typeof k.x !== "string" || typeof k.y !== "string") {
     return undefined;
   }
   try {
     const x = fromB64u(k.x);
     const y = fromB64u(k.y);
-    if (x.length !== 32 || y.length !== 32) return undefined;
+    if (x.length !== 48 || y.length !== 48) return undefined;
     const point = concat([new Uint8Array([0x04]), x, y]);
-    p256.ProjectivePoint.fromHex(point).assertValidity();
+    p384.ProjectivePoint.fromHex(point).assertValidity();
     return point;
   } catch {
     return undefined;
@@ -111,7 +112,10 @@ interface Jws {
   signature: Uint8Array;
 }
 
-/** A compact ES256 JWS, undecoded signature checked for size only. */
+/**
+ * A compact ES384 JWS, undecoded signature checked for size only (96 bytes, r || s). Any other
+ * `alg`, ES256 included, is rejected.
+ */
 function splitJws(jws: string): Jws | undefined {
   const parts = jws.split(".");
   if (parts.length !== 3) return undefined;
@@ -122,16 +126,16 @@ function splitJws(jws: string): Jws | undefined {
     if (!header || typeof header !== "object" || !claims || typeof claims !== "object") {
       return undefined;
     }
-    if (header.alg !== "ES256" || signature.length !== 64) return undefined;
+    if (header.alg !== "ES384" || signature.length !== 96) return undefined;
     return { header, claims, signingInput: `${parts[0]}.${parts[1]}`, signature };
   } catch {
     return undefined;
   }
 }
 
-function es256(jws: Jws, publicKey: Uint8Array): boolean {
+function es384(jws: Jws, publicKey: Uint8Array): boolean {
   try {
-    return p256.verify(jws.signature, sha256(fromString(jws.signingInput, "utf8")), publicKey, {
+    return p384.verify(jws.signature, sha384(fromString(jws.signingInput, "utf8")), publicKey, {
       lowS: false,
     });
   } catch {
@@ -171,7 +175,7 @@ function check(jwsText: string, iss: string, ctx: VerifyStatementContext): Verif
     ? publicKeyOf(ctx.keys[jws.header.kid])
     : undefined;
   if (!trusted) throw new Invalid("statement_unknown_key");
-  if (!es256(jws, trusted)) throw new Invalid("statement_bad_signature");
+  if (!es384(jws, trusted)) throw new Invalid("statement_bad_signature");
 
   const c = jws.claims;
   const str = (k: string) => {
@@ -242,5 +246,5 @@ export function isSignedByStatementKey(jwt: string, statement: VerifiedStatement
   const kid = typeof jws.header.kid === "string" ? jws.header.kid : undefined;
   return statement.jwks
     .filter((k) => !kid || !k.kid || k.kid === kid)
-    .some((k) => es256(jws, k.publicKey));
+    .some((k) => es384(jws, k.publicKey));
 }

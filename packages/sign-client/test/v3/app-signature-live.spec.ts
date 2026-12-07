@@ -37,13 +37,13 @@ const next = <E extends SignClientTypes.Event>(client: SignClient, event: E) =>
 const b64u = (b: Uint8Array | string) => Buffer.from(b).toString("base64url");
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("base64url");
 
-/** The app's backend: an ES256 JWT with the domain's published key. */
+/** The app's backend: an ES384 JWT with the domain's published key. */
 function backend(privateJwk: string) {
   const parsed = JSON.parse(privateJwk) as webcrypto.JsonWebKey & { kid?: string };
   const key = webcrypto.subtle.importKey(
     "jwk",
     parsed,
-    { name: "ECDSA", namedCurve: "P-256" },
+    { name: "ECDSA", namedCurve: "P-384" },
     false,
     ["sign"],
   );
@@ -70,10 +70,10 @@ function backend(privateJwk: string) {
       sub: sha(subject),
       exp: Math.floor(Date.now() / 1000) + 120,
     };
-    const header = { alg: "ES256", typ: "JWT", ...(parsed.kid ? { kid: parsed.kid } : {}) };
+    const header = { alg: "ES384", typ: "JWT", ...(parsed.kid ? { kid: parsed.kid } : {}) };
     const input = `${b64u(JSON.stringify(header))}.${b64u(JSON.stringify(claims))}`;
     const sig = await webcrypto.subtle.sign(
-      { name: "ECDSA", hash: "SHA-256" },
+      { name: "ECDSA", hash: "SHA-384" },
       await key,
       Buffer.from(input),
     );

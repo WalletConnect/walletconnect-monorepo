@@ -162,7 +162,7 @@ export declare namespace SignClientTypes {
     /** Sign v3 apps: sign the proposal and every message for Verify v4. */
     appSignature?: Verify.AppSignatureOptions;
     /**
-     * Wallets, Verify v4: the identity statement keys to trust, by `kid` (P-256 JWKs), replacing
+     * Wallets, Verify v4: the identity statement keys to trust, by `kid` (P-384 JWKs; any other curve is rejected), replacing
      * the built-in list. For local development and tests.
      */
     verifyStatementKeys?: Record<string, { kty: string; crv: string; x: string; y: string }>;
