@@ -158,9 +158,10 @@ describe("the Relay's checks, with its test vectors", () => {
     const p256 = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const p256Jwk = { ...(p256.publicKey.export({ format: "jwk" }) as any), kid: "k1" };
     const es256 = jws(p256.privateKey, { alg: "ES256", kid: "k1" }, claims, "sha256");
-    expect(
-      verifyAppSignature(es256, { ...opts, domains: { [RELAY.DOMAIN]: [p256Jwk] } }),
-    ).toEqual({ valid: false, reason: "unsupported_alg" });
+    expect(verifyAppSignature(es256, { ...opts, domains: { [RELAY.DOMAIN]: [p256Jwk] } })).toEqual({
+      valid: false,
+      reason: "unsupported_alg",
+    });
     // an ES384 header over a P-256 signature: refused for its size
     const mislabeled = jws(p256.privateKey, { alg: "ES384", kid: "k1" }, claims, "sha256");
     expect(
