@@ -125,15 +125,13 @@ const statementClaims = (domain: string, over: object = {}) => {
     domain,
     // The last two labels: right for the test domains, which have no multi-label public suffix.
     registrableDomain: domain.split(".").slice(-2).join("."),
-    projectId: "c0ffee",
     keys: [jwkThumbprint(jwk)],
     jwks: [{ ...jwk, kid: "app-1" }],
-    tier: "verified",
+    isVerified: true,
     name: "App",
     organizationName: "Example Inc.",
     icon: "https://i",
     isScam: false,
-    blocked: false,
     requireSignatures: false,
     iat: nowS(),
     exp: nowS() + 600,
@@ -177,7 +175,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
     });
     // Domain verified: the domain only, never a business name.
     const domainOnly = statementOf(
-      statementClaims(DOMAIN, { tier: "domain_verified", name: undefined, icon: undefined }),
+      statementClaims(DOMAIN, { isVerified: false, name: undefined, icon: undefined }),
     );
     expect(check(signed(bound, { statement: domainOnly }))?.verification).toEqual({
       domain: DOMAIN,
@@ -226,9 +224,15 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
     expect(reason({ statement: statementOf(statementClaims("other.example.com")) })).toBe(
       "statement_domain_mismatch",
     );
-    expect(reason({ statement: statementOf(statementClaims(DOMAIN, { blocked: true })) })).toBe(
-      "statement_domain_blocked",
-    );
+    // isVerified missing, or not a boolean (the old `tier` string)
+    for (const isVerified of [undefined, "verified", 1, null]) {
+      expect(reason({ statement: statementOf(statementClaims(DOMAIN, { isVerified })) })).toBe(
+        "statement_malformed",
+      );
+    }
+    // no projectId is needed, and a leftover `blocked` or `projectId` is ignored
+    const legacy = statementOf(statementClaims(DOMAIN, { projectId: "other", blocked: true }));
+    expect(check(signed(bound, { statement: legacy }))?.statementInvalid).toBeUndefined();
     // the app's JWT signed by a key the statement doesn't list: sub still checks out
     const stranger = generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey;
     const checked = checkAppVerification(
