@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "crypto";
+import { readFileSync } from "fs";
+import { ml_dsa44 } from "@noble/post-quantum/ml-dsa";
+
+import {
+  isSignedByStatementKey,
+  jwkThumbprint,
+  verifyStatement,
+  type VerifiedStatement,
+  type VerifyStatementJwk,
+} from "../src";
+
+// ML-DSA-44 (FIPS 204, pure, empty context) known answer, made by Node 24's built-in crypto: an
+// App Signature (`iss` example.com) and the AKP public JWK it verifies under.
+const FIXTURE = JSON.parse(
+  readFileSync(new URL("./shared/mldsa44-fixture.json", import.meta.url), "utf8"),
+) as { public_jwk: VerifyStatementJwk; jws: string; signature_bytes: number };
+
+const enc = (v: object | Uint8Array) =>
+  Buffer.from(v instanceof Uint8Array ? v : JSON.stringify(v)).toString("base64url");
+const nowS = () => Math.floor(Date.now() / 1000);
+
+/** A key that signs a JWS, and its public JWK. */
+interface TestKey {
+  jwk: VerifyStatementJwk;
+  sign: (input: string) => Uint8Array;
+}
+
+function p384Key(): TestKey {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
+  const { kty, crv, x, y } = publicKey.export({ format: "jwk" }) as Record<string, string>;
+  return {
+    jwk: { kty, crv, x, y },
+    sign: (input) =>
+      sign("sha384", Buffer.from(input), {
+        key: privateKey as KeyObject,
+        dsaEncoding: "ieee-p1363",
+      }),
+  };
+}
+
+function mlDsaKey(): TestKey {
+  const { publicKey, secretKey } = ml_dsa44.keygen(randomBytes(32));
+  return {
+    jwk: { kty: "AKP", alg: "ML-DSA-44", pub: enc(publicKey) },
+    sign: (input) => ml_dsa44.sign(secretKey, Buffer.from(input)),
+  };
+}
+
+function jws(key: TestKey, header: object, claims: object) {
+  const input = `${enc(header)}.${enc(claims)}`;
+  return `${input}.${enc(key.sign(input))}`;
+}
+
+const DOMAIN = "example.com";
+
+/** A statement for DOMAIN listing `appJwks`, signed by `key` under kid "stmt". */
+function statementBy(key: TestKey, alg: string, appJwks: VerifyStatementJwk[]) {
+  return jws(
+    key,
+    { alg, typ: "wc-verify-statement+jwt", kid: "stmt" },
+    {
+      domain: DOMAIN,
+      projectId: "c0ffee",
+      keys: appJwks.map((k) => jwkThumbprint(k)),
+      jwks: appJwks,
+      tier: "domain_verified",
+      iat: nowS(),
+      exp: nowS() + 600,
+    },
+  );
+}
+
+const verified = (statement: string, trusted: VerifyStatementJwk): VerifiedStatement => {
+  const result = verifyStatement(statement, DOMAIN, { keys: { stmt: trusted }, nowS: nowS() });
+  if ("invalid" in result) throw new Error(result.invalid);
+  return result.statement;
+};
+
+const flipByte = (token: string, part: number, at: number) => {
+  const parts = token.split(".");
+  const bytes = Buffer.from(parts[part], "base64url");
+  bytes[at] ^= 0x01;
+  parts[part] = bytes.toString("base64url");
+  return parts.join(".");
+};
+
+describe("Verify v4 ML-DSA-44", () => {
+  it("verifies the known-answer App Signature, and fails it with one byte changed", () => {
+    expect(Buffer.from(FIXTURE.jws.split(".")[2], "base64url").length).toBe(2420);
+    const stmtKey = p384Key();
+    const statement = verified(statementBy(stmtKey, "ES384", [FIXTURE.public_jwk]), stmtKey.jwk);
+    expect(statement.jwks).toHaveLength(1);
+    expect(statement.jwks[0].alg).toBe("ML-DSA-44");
+    expect(isSignedByStatementKey(FIXTURE.jws, statement)).toBe(true);
+    // a byte of the signature, at its start and its end, or of the claims
+    expect(isSignedByStatementKey(flipByte(FIXTURE.jws, 2, 0), statement)).toBe(false);
+    expect(isSignedByStatementKey(flipByte(FIXTURE.jws, 2, 2419), statement)).toBe(false);
+    expect(isSignedByStatementKey(flipByte(FIXTURE.jws, 1, 3), statement)).toBe(false);
+  });
+
+  it("takes an ML-DSA-44 statement and an ES384 app key, and the reverse", () => {
+    const stmtKey = mlDsaKey();
+    const app = p384Key();
+    const statement = verified(statementBy(stmtKey, "ML-DSA-44", [app.jwk]), stmtKey.jwk);
+    const appJwt = jws(app, { alg: "ES384" }, { iss: DOMAIN, sub: "s" });
+    expect(isSignedByStatementKey(appJwt, statement)).toBe(true);
+
+    const ecStmt = p384Key();
+    const pqApp = mlDsaKey();
+    const both = verified(statementBy(ecStmt, "ES384", [app.jwk, pqApp.jwk]), ecStmt.jwk);
+    expect(both.jwks.map((k) => k.alg)).toEqual(["ES384", "ML-DSA-44"]);
+    expect(isSignedByStatementKey(jws(pqApp, { alg: "ML-DSA-44" }, { iss: DOMAIN }), both)).toBe(
+      true,
+    );
+  });
+
+  it("picks the algorithm from the header: a key of another algorithm never verifies", () => {
+    const ec = p384Key();
+    const pq = mlDsaKey();
+    const check = (statement: string, trusted: VerifyStatementJwk) => {
+      const r = verifyStatement(statement, DOMAIN, { keys: { stmt: trusted }, nowS: nowS() });
+      return "invalid" in r ? r.invalid : "ok";
+    };
+    // an ML-DSA-44 signature under a trusted EC key's kid, and an ES384 one under an AKP key's
+    expect(check(statementBy(pq, "ML-DSA-44", []), ec.jwk)).toBe("statement_bad_signature");
+    expect(check(statementBy(ec, "ES384", []), pq.jwk)).toBe("statement_bad_signature");
+    // a header naming the other algorithm: its signature has the wrong length
+    expect(check(statementBy(pq, "ES384", []), pq.jwk)).toBe("statement_malformed");
+    expect(check(statementBy(ec, "ML-DSA-44", []), ec.jwk)).toBe("statement_malformed");
+    // the app's JWT: an ML-DSA-44 key listed, an ES384 header
+    const statement = verified(statementBy(ec, "ES384", [pq.jwk]), ec.jwk);
+    const forged = jws(pq, { alg: "ES384" }, { iss: DOMAIN });
+    expect(isSignedByStatementKey(forged, statement)).toBe(false);
+  });
+
+  it("ignores AKP keys that aren't ML-DSA-44, and EC keys that aren't ES384 P-384", () => {
+    const ec = p384Key();
+    const otherAlg = { ...mlDsaKey().jwk, alg: "ML-DSA-65" };
+    const shortPub = { kty: "AKP", alg: "ML-DSA-44", pub: enc(new Uint8Array(1311)) };
+    const es256Labeled = { ...p384Key().jwk, alg: "ES256" };
+    const statement = verified(
+      statementBy(ec, "ES384", [otherAlg, shortPub, es256Labeled]),
+      ec.jwk,
+    );
+    expect(statement.jwks).toEqual([]);
+    // a trusted statement key with the wrong alg is no key at all
+    const r = verifyStatement(statementBy(ec, "ES384", []), DOMAIN, {
+      keys: { stmt: { ...ec.jwk, alg: "ES256" } },
+      nowS: nowS(),
+    });
+    expect(r).toEqual({ invalid: "statement_unknown_key" });
+  });
+
+  it("thumbprints an AKP key over alg, kty and pub (RFC 7638), with SHA-256", () => {
+    const { pub } = FIXTURE.public_jwk;
+    const canonical = `{"alg":"ML-DSA-44","kty":"AKP","pub":"${pub}"}`;
+    expect(jwkThumbprint({ ...FIXTURE.public_jwk, kid: "ignored", use: "sig" })).toBe(
+      createHash("sha256").update(canonical).digest("base64url"),
+    );
+    expect(jwkThumbprint({ kty: "OKP", crv: "Ed25519", x: "AA" })).toBeUndefined();
+  });
+});

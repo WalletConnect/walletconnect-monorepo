@@ -162,10 +162,14 @@ export declare namespace SignClientTypes {
     /** Sign v3 apps: sign the proposal and every message for Verify v4. */
     appSignature?: Verify.AppSignatureOptions;
     /**
-     * Wallets, Verify v4: the identity statement keys to trust, by `kid` (P-384 JWKs; any other curve is rejected), replacing
-     * the built-in list. For local development and tests.
+     * Wallets, Verify v4: the identity statement keys to trust, by `kid`, replacing the built-in
+     * list. For local development and tests. Each an EC P-384 JWK (`crv`, `x`, `y`) or an AKP
+     * ML-DSA-44 JWK (`alg: "ML-DSA-44"`, `pub`); any other key, P-256 included, is ignored.
      */
-    verifyStatementKeys?: Record<string, { kty: string; crv: string; x: string; y: string }>;
+    verifyStatementKeys?: Record<
+      string,
+      { kty: string; crv?: string; x?: string; y?: string; alg?: string; pub?: string }
+    >;
     /**
      * Verify v4: what to do with a request that came under another method's tag. Defaults to
      * `observe`. See `TagCheck`.
