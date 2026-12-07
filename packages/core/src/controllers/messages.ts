@@ -1,5 +1,5 @@
 import { generateChildLogger, getLoggerContext, Logger } from "@walletconnect/logger";
-import { ICore, IMessageTracker, MessageRecord } from "@walletconnect/types";
+import { ICore, IMessageTracker, MessageDelivery, MessageRecord } from "@walletconnect/types";
 import { hashMessage, mapToObj, objToMap, getInternalError } from "@walletconnect/utils";
 import {
   CORE_STORAGE_PREFIX,
@@ -16,6 +16,8 @@ export class MessageTracker extends IMessageTracker {
    * when a message is received by the relayer before the implementing client is ready to receive it
    */
   public messagesWithoutClientAck = new Map<string, MessageRecord>();
+  /** How each message in `messagesWithoutClientAck` was delivered, by topic and message hash. */
+  private deliveries = new Map<string, Record<string, MessageDelivery>>();
   public name = MESSAGES_CONTEXT;
   public version = MESSAGES_STORAGE_VERSION;
 
@@ -43,6 +45,10 @@ export class MessageTracker extends IMessageTracker {
         if (typeof messagesWithoutClientAck !== "undefined") {
           this.messagesWithoutClientAck = messagesWithoutClientAck;
         }
+        const deliveries = await this.core.storage.getItem<
+          Record<string, Record<string, MessageDelivery>>
+        >(this.storageKeyDeliveries);
+        if (deliveries) this.deliveries = objToMap(deliveries);
         this.logger.debug(`Successfully Restored records for ${this.name}`);
         this.logger.trace({ type: "method", method: "restore", size: this.messages.size });
       } catch (e) {
@@ -73,7 +79,11 @@ export class MessageTracker extends IMessageTracker {
     );
   }
 
-  public set: IMessageTracker["set"] = async (topic, message, direction) => {
+  get storageKeyDeliveries() {
+    return this.storageKeyWithoutClientAck + "_deliveries";
+  }
+
+  public set: IMessageTracker["set"] = async (topic, message, direction, delivery) => {
     this.isInitialized();
     const hash = hashMessage(message);
     let messages = this.messages.get(topic);
@@ -92,6 +102,12 @@ export class MessageTracker extends IMessageTracker {
         ...messagesWithoutClientAck,
         [hash]: message,
       });
+      const kept = Object.fromEntries(
+        Object.entries(delivery ?? {}).filter(([, v]) => v !== undefined),
+      ) as MessageDelivery;
+      if (Object.keys(kept).length > 0) {
+        this.deliveries.set(topic, { ...this.deliveries.get(topic), [hash]: kept });
+      }
     }
 
     await this.persist();
@@ -117,6 +133,11 @@ export class MessageTracker extends IMessageTracker {
     return messages;
   };
 
+  public getDelivery: IMessageTracker["getDelivery"] = (topic, message) => {
+    this.isInitialized();
+    return this.deliveries.get(topic)?.[hashMessage(message)];
+  };
+
   public has: IMessageTracker["has"] = (topic, message) => {
     this.isInitialized();
     const messages = this.get(topic);
@@ -139,6 +160,11 @@ export class MessageTracker extends IMessageTracker {
     } else {
       this.messagesWithoutClientAck.set(topic, messages);
     }
+    const deliveries = this.deliveries.get(topic);
+    if (deliveries) {
+      delete deliveries[hash];
+      if (Object.keys(deliveries).length === 0) this.deliveries.delete(topic);
+    }
     await this.persist();
   };
 
@@ -146,6 +172,7 @@ export class MessageTracker extends IMessageTracker {
     this.isInitialized();
     this.messages.delete(topic);
     this.messagesWithoutClientAck.delete(topic);
+    this.deliveries.delete(topic);
     await this.persist();
   };
 
@@ -186,6 +213,10 @@ export class MessageTracker extends IMessageTracker {
   private async persist() {
     await this.setRelayerMessages(this.messages);
     await this.setRelayerMessagesWithoutClientAck(this.messagesWithoutClientAck);
+    await this.core.storage.setItem<Record<string, Record<string, MessageDelivery>>>(
+      this.storageKeyDeliveries,
+      mapToObj(this.deliveries),
+    );
   }
 
   private isInitialized() {

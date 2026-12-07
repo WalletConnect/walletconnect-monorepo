@@ -189,4 +189,53 @@ describe("Messages", () => {
       });
     });
   });
+
+  describe("getDelivery", () => {
+    it("keeps how an inbound message was delivered until it's acked, across a restart", async () => {
+      const core = new Core(TEST_CORE_OPTIONS);
+      const tracker = new MessageTracker(logger, core);
+      await tracker.init();
+      await tracker.set(topic, "relayed", MESSAGE_DIRECTION.inbound, {
+        tag: 1108,
+        transportType: "relay",
+      });
+      await tracker.set(topic, "linked", MESSAGE_DIRECTION.inbound, {
+        transportType: "link_mode",
+      });
+      const appMetadata = { appSignature: "a.b.c", statement: "s.t.u" };
+      await tracker.set(topic, "signed", MESSAGE_DIRECTION.inbound, {
+        tag: 1108,
+        transportType: "relay",
+        attestation: "att",
+        appMetadata,
+        // undefined fields aren't kept
+        ...({ other: undefined } as object),
+      });
+      await tracker.set(topic, "sent", MESSAGE_DIRECTION.outbound, { tag: 1109 });
+      expect(tracker.getDelivery(topic, "relayed")).to.deep.equal({
+        tag: 1108,
+        transportType: "relay",
+      });
+      expect(tracker.getDelivery(topic, "sent")).to.equal(undefined);
+
+      const restarted = new MessageTracker(logger, core);
+      await restarted.init();
+      expect(restarted.getDelivery(topic, "relayed")).to.deep.equal({
+        tag: 1108,
+        transportType: "relay",
+      });
+      expect(restarted.getDelivery(topic, "linked")).to.deep.equal({ transportType: "link_mode" });
+      expect(restarted.getDelivery(topic, "signed")).to.deep.equal({
+        tag: 1108,
+        transportType: "relay",
+        attestation: "att",
+        appMetadata,
+      });
+
+      await restarted.ack(topic, "relayed");
+      expect(restarted.getDelivery(topic, "relayed")).to.equal(undefined);
+      await restarted.del(topic);
+      expect(restarted.getDelivery(topic, "linked")).to.equal(undefined);
+    });
+  });
 });

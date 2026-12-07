@@ -27,7 +27,8 @@ export declare namespace SignClientTypes {
     | "app_signature_mismatch"
     | "app_signature_required"
     | "app_signature_domain_changed"
-    | "app_statement_invalid";
+    | "app_statement_invalid"
+    | "tag_mismatch";
 
   /**
    * What a wallet sees of an app's metadata: no self-asserted identity (`name`, `url`, `icons`).
@@ -108,9 +109,34 @@ export declare namespace SignClientTypes {
       domain?: string;
       reason: string;
     };
+    /**
+     * A relay-delivered request whose envelope `tag` (undefined when the Relay sent none) isn't
+     * its method's request tag, `expectedTag` (e.g. a `wc_sessionRequest` under 1109 instead of
+     * 1108). On Sign v3, the message's tag (e.g. a `wc_sessionRequest` sent as an event). The Relay decides whether a Sign v2 message must be signed from its tag, so a request
+     * under another tag could dodge that. With `tagCheck: "enforce"` it was dropped and never
+     * shown, and answered with a `tag_mismatch` error; with `"observe"` (the default) it's handled
+     * as usual. Never fired with `"off"`. `reason` is always `tag_mismatch`. Link mode requests
+     * aren't checked.
+     */
+    tag_mismatch: {
+      topic: string;
+      id?: number;
+      method?: string;
+      tag?: number;
+      expectedTag: number;
+      reason: "tag_mismatch";
+    };
   }
 
   type Metadata = CoreTypes.Metadata;
+
+  /**
+   * Verify v4: what to do with a relay-delivered request that came under another method's tag.
+   * - `off`: no check.
+   * - `observe` (default): fire `tag_mismatch`, log it at debug, and handle the request as usual.
+   * - `enforce`: fire `tag_mismatch`, drop the request and answer it with a `tag_mismatch` error.
+   */
+  type TagCheck = "off" | "observe" | "enforce";
 
   type SignConfig = {
     /**
@@ -136,10 +162,15 @@ export declare namespace SignClientTypes {
     /** Sign v3 apps: sign the proposal and every message for Verify v4. */
     appSignature?: Verify.AppSignatureOptions;
     /**
-     * Wallets, Verify v4: the identity statement keys to trust, by `kid` (P-256 JWKs), replacing
+     * Wallets, Verify v4: the identity statement keys to trust, by `kid` (P-384 JWKs; any other curve is rejected), replacing
      * the built-in list. For local development and tests.
      */
     verifyStatementKeys?: Record<string, { kty: string; crv: string; x: string; y: string }>;
+    /**
+     * Verify v4: what to do with a request that came under another method's tag. Defaults to
+     * `observe`. See `TagCheck`.
+     */
+    tagCheck?: TagCheck;
   }
 }
 
@@ -193,6 +224,7 @@ export abstract class ISignClient {
   public abstract pendingRequest: IPendingRequest;
   public abstract readonly appSignature?: Verify.AppSignatureOptions;
   public abstract readonly verifyStatementKeys?: SignClientTypes.Options["verifyStatementKeys"];
+  public abstract readonly tagCheck: SignClientTypes.TagCheck;
   public abstract auth: IAuth;
   public abstract signConfig?: SignClientTypes.SignConfig;
 

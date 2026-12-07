@@ -14,6 +14,7 @@ import {
   APP_SIGNATURE_DOMAIN_CHANGED,
   APP_SIGNATURE_MISMATCH,
   APP_SIGNATURE_REQUIRED,
+  TAG_MISMATCH,
   AppSignatureError,
   AppSignatureRefusedError,
   appSignatureRefusal,
@@ -99,8 +100,8 @@ describe("Verify v4 on Sign v2: what the app signs", () => {
 });
 
 // Verify v4 statements: a test WalletConnect key the wallet trusts, and the app's key.
-const statementKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
-const appKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const statementKey = generateKeyPairSync("ec", { namedCurve: "P-384" });
+const appKey = generateKeyPairSync("ec", { namedCurve: "P-384" });
 const publicJwk = (k: KeyObject) => {
   const { kty, crv, x, y } = k.export({ format: "jwk" }) as Record<string, string>;
   return { kty, crv, x, y };
@@ -108,20 +109,22 @@ const publicJwk = (k: KeyObject) => {
 const TRUSTED = { "test-statement-1": publicJwk(statementKey.publicKey) };
 const enc = (v: object | string) =>
   Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
-const es256 = (key: KeyObject, header: object, claims: object) => {
+const jws = (key: KeyObject, header: object, claims: object, hash = "sha384") => {
   const input = `${enc(header)}.${enc(claims)}`;
-  const sig = sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
+  const sig = sign(hash, Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
   return `${input}.${sig.toString("base64url")}`;
 };
 /** An App Signature by the app key. */
 const appJwt = (claims: object, key: KeyObject = appKey.privateKey) =>
-  es256(key, { alg: "ES256", kid: "app-1" }, claims);
+  jws(key, { alg: "ES384", kid: "app-1" }, claims);
 const nowS = () => Math.floor(Date.now() / 1000);
 /** A valid statement's claims for `domain`: Business verified as "App" by "Example Inc.". */
 const statementClaims = (domain: string, over: object = {}) => {
   const jwk = publicJwk(appKey.publicKey);
   return {
     domain,
+    // The last two labels: right for the test domains, which have no multi-label public suffix.
+    registrableDomain: domain.split(".").slice(-2).join("."),
     projectId: "c0ffee",
     keys: [jwkThumbprint(jwk)],
     jwks: [{ ...jwk, kid: "app-1" }],
@@ -141,7 +144,7 @@ const statementOf = (
   claims: object,
   key: KeyObject = statementKey.privateKey,
   kid = "test-statement-1",
-) => es256(key, { alg: "ES256", typ: "wc-verify-statement+jwt", kid }, claims);
+) => jws(key, { alg: "ES384", typ: "wc-verify-statement+jwt", kid }, claims);
 const ctx = () => statementContext(TRUSTED);
 
 describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
@@ -209,7 +212,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
     const tampered = [h, enc(statementClaims(DOMAIN, { name: "Bank" })), sig].join(".");
     expect(reason({ statement: tampered })).toBe("statement_bad_signature");
     // signed by a key the wallet doesn't trust, under a trusted kid or another one
-    const other = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+    const other = generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey;
     expect(reason({ statement: statementOf(statementClaims(DOMAIN), other) })).toBe(
       "statement_bad_signature",
     );
@@ -227,7 +230,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
       "statement_domain_blocked",
     );
     // the app's JWT signed by a key the statement doesn't list: sub still checks out
-    const stranger = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+    const stranger = generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey;
     const checked = checkAppVerification(
       { ...signed(), ...warnings, appSignature: appJwt(bound, stranger) },
       plaintext,
@@ -238,37 +241,99 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
       verification: { isVerified: false, ...warnings },
       statementInvalid: "statement_app_key_mismatch",
     });
+    // ES256 is never accepted: not for the statement, even under a trusted P-256 key ...
+    const p256 = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const es256Statement = jws(
+      p256.privateKey,
+      { alg: "ES256", typ: "wc-verify-statement+jwt", kid: "p256" },
+      statementClaims(DOMAIN),
+      "sha256",
+    );
+    expect(
+      checkAppVerification(
+        { ...signed(), ...warnings, statement: es256Statement },
+        plaintext,
+        false,
+        statementContext({ ...TRUSTED, p256: publicJwk(p256.publicKey) }),
+      ),
+    ).toEqual({
+      verification: { isVerified: false, ...warnings },
+      statementInvalid: "statement_malformed",
+    });
+    // ... nor for the app's JWT, even when the statement lists its P-256 key
+    const p256Jwk = publicJwk(p256.publicKey);
+    const listsP256 = statementOf(
+      statementClaims(DOMAIN, {
+        keys: [jwkThumbprint(p256Jwk)],
+        jwks: [{ ...p256Jwk, kid: "app-1" }],
+      }),
+    );
+    const es256App = jws(p256.privateKey, { alg: "ES256", kid: "app-1" }, bound, "sha256");
+    expect(
+      checkAppVerification(
+        { ...signed(), ...warnings, statement: listsP256, appSignature: es256App },
+        plaintext,
+        false,
+        ctx(),
+      ),
+    ).toEqual({
+      verification: { isVerified: false, ...warnings },
+      statementInvalid: "statement_app_key_mismatch",
+    });
     // the built-in list doesn't trust the test key
     expect(checkAppVerification(signed(), plaintext)?.statementInvalid).toBe(
       "statement_unknown_key",
     );
   });
 
-  it("gives the domain in ASCII, never Unicode, with its registrable domain", () => {
-    const of = (origin: string) => {
-      const domain = asciiDomain(origin);
-      return { domain, registrableDomain: domain ? registrableDomain(domain) : undefined };
-    };
+  it("gives the domain in ASCII, never Unicode", () => {
     // a Cyrillic look-alike of uniswap.org comes out as punycode
-    expect(of("https://app.unisw\u0430p.org")).toEqual({
+    expect(asciiDomain("https://app.unisw\u0430p.org")).toBe("app.xn--uniswp-7nf.org");
+    expect(asciiDomain("https://app.xn--uniswp-7nf.org")).toBe("app.xn--uniswp-7nf.org");
+    expect(asciiDomain("https://Swap.App.Uniswap.ORG:8443")).toBe("swap.app.uniswap.org");
+    expect(asciiDomain("https://192.168.0.1")).toBe("192.168.0.1");
+    expect(asciiDomain("app.example.com")).toBe("app.example.com");
+  });
+
+  it("takes the registrable domain from the statement", () => {
+    const withClaim = (domain: string, registrable?: string) => {
+      const claims: Record<string, unknown> = statementClaims(domain, {
+        registrableDomain: registrable,
+      });
+      if (registrable === undefined) delete claims.registrableDomain;
+      const md = {
+        statement: statementOf(claims),
+        appSignature: appJwt({ iss: domain, sub: b64u(plaintext) }),
+      };
+      const v = check(md)?.verification;
+      return { domain: v?.domain, registrableDomain: v?.registrableDomain };
+    };
+    expect(withClaim(DOMAIN, "example.com")).toEqual({
+      domain: DOMAIN,
+      registrableDomain: "example.com",
+    });
+    // taken as signed: the SDK has no Public Suffix List of its own
+    expect(withClaim("shop.example.co.uk", "example.co.uk").registrableDomain).toBe(
+      "example.co.uk",
+    );
+    expect(withClaim("alice.github.io", "alice.github.io").registrableDomain).toBe(
+      "alice.github.io",
+    );
+    // in its ASCII form, even if the claim isn't
+    expect(withClaim("app.xn--uniswp-7nf.org", "unisw\u0430p.org")).toEqual({
       domain: "app.xn--uniswp-7nf.org",
       registrableDomain: "xn--uniswp-7nf.org",
     });
-    expect(of("https://app.xn--uniswp-7nf.org")).toEqual(of("https://app.unisw\u0430p.org"));
-    expect(of("https://Swap.App.Uniswap.ORG:8443")).toEqual({
-      domain: "swap.app.uniswap.org",
-      registrableDomain: "uniswap.org",
-    });
-    // public suffixes, private ones included
-    expect(of("https://shop.example.co.uk").registrableDomain).toBe("example.co.uk");
-    expect(of("https://alice.github.io").registrableDomain).toBe("alice.github.io");
-    // none for an IP address or a bare suffix
-    expect(of("https://192.168.0.1")).toEqual({
-      domain: "192.168.0.1",
-      registrableDomain: undefined,
-    });
-    expect(of("https://co.uk")).toEqual({ domain: "co.uk", registrableDomain: undefined });
-    expect(of("app.example.com").domain).toBe("app.example.com");
+    // none in the statement (an IP address, a bare suffix, an older statement): none
+    expect(withClaim(DOMAIN)).toEqual({ domain: DOMAIN, registrableDomain: undefined });
+    // not the domain or a parent of it: dropped
+    expect(withClaim(DOMAIN, "other.com").registrableDomain).toBeUndefined();
+    expect(withClaim(DOMAIN, "ample.com").registrableDomain).toBeUndefined();
+    // without a valid statement: none, like the rest of the identity
+    expect(check(signed(bound, { statement: undefined }))?.verification.registrableDomain).toBe(
+      undefined,
+    );
+    expect(registrableDomain("app.example.com", "example.com")).toBe("example.com");
   });
 
   it("ignores a cth older backends still sign", () => {
@@ -332,7 +397,7 @@ describe("Verify v4 on Sign v2: a wallet hashes the bytes it decrypted", () => {
     engine.emitSessionRequest = vi.fn();
     engine.sendError = vi.fn();
     const deliver = () =>
-      engine.onRelayMessage({ topic, message: "envelope", publishedAt: 0, appMetadata });
+      engine.onRelayMessage({ topic, message: "envelope", publishedAt: 0, appMetadata, tag: 1108 });
     return { client, engine, deliver };
   };
   const signed = (sub: string) => ({
@@ -450,7 +515,13 @@ describe("Verify v4 on Sign v2: a session stays signed", () => {
     const deliver = async (iss?: string) => {
       plaintext = request();
       const appMetadata = iss ? by(iss, plaintext) : undefined;
-      await engine.onRelayMessage({ topic, message: "envelope", publishedAt: 0, appMetadata });
+      await engine.onRelayMessage({
+        topic,
+        message: "envelope",
+        publishedAt: 0,
+        appMetadata,
+        tag: 1108,
+      });
       return JSON.parse(plaintext).id as number;
     };
     const shown = () => engine.emitSessionRequest.mock.calls.map((c: any[]) => c[0].id);
@@ -536,6 +607,30 @@ describe("Verify v4 on Sign v2: a session stays signed", () => {
       APP_SIGNATURE_REQUIRED,
       APP_SIGNATURE_DOMAIN_CHANGED,
     ]);
+  });
+
+  it("after a restart, replays a signed request as it was delivered", async () => {
+    const { client, engine, shown } = wallet("app.example");
+    const signed = request();
+    const unsigned = request();
+    const plaintexts: Record<string, string> = { signed, unsigned };
+    const deliveries: Record<string, object> = {
+      signed: { tag: 1108, transportType: "relay", appMetadata: by("app.example", signed) },
+      unsigned: { tag: 1108, transportType: "relay" },
+    };
+    client.session.keys = [topic];
+    client.core.crypto.decodePlaintext = vi.fn(
+      async (_t: string, message: string) => plaintexts[message],
+    );
+    client.core.relayer.messages.getWithoutAck = () => ({ [topic]: ["signed", "unsigned"] });
+    client.core.relayer.messages.getDelivery = (_t: string, message: string) => deliveries[message];
+    engine.initialized = true;
+    await engine.processPendingMessageEvents();
+    expect(shown()).toEqual([JSON.parse(signed).id]);
+    expect(engine.sendError).toHaveBeenCalledOnce();
+    expect(engine.sendError).toHaveBeenCalledWith(
+      expect.objectContaining({ id: JSON.parse(unsigned).id, error: APP_SIGNATURE_REQUIRED }),
+    );
   });
 
   it("answers a dropped request with the error as is", async () => {
@@ -683,5 +778,221 @@ describe("Verify v4: the Relay refusing an App Signature", () => {
     );
     expect(await run).toBe(offer);
     expect(engineConnect).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Sign v2: a request must come under its method's tag", () => {
+  const topic = "c".repeat(64);
+  let nextId = 1759313100123000;
+
+  /** A client that decrypts whatever `deliver` hands it, with `tagCheck` (enforce by default). */
+  const client = (opts: { tagCheck?: string } = { tagCheck: "enforce" }) => {
+    let plaintext = "";
+    const c: any = {
+      tagCheck: opts.tagCheck,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+      signConfig: { disableRequestQueue: true },
+      auth: { authKeys: { keys: [] } },
+      events: { emit: vi.fn() },
+      session: { get: () => ({ topic, peer: { metadata: {} } }), update: vi.fn() },
+      core: {
+        crypto: { getPayloadType: () => 0, decodePlaintext: vi.fn(async () => plaintext) },
+        history: { set: vi.fn(), resolve: vi.fn(), delete: vi.fn() },
+        relayer: { messages: { ack: vi.fn() } },
+        verify: { resolve: vi.fn().mockResolvedValue(undefined) },
+      },
+    };
+    const engine: any = new Engine(c);
+    engine.isValidRequest = vi.fn();
+    engine.setPendingSessionRequest = vi.fn();
+    engine.emitSessionRequest = vi.fn();
+    engine.sendError = vi.fn();
+    engine.onSessionPingRequest = vi.fn();
+    engine.onSessionProposeRequest = vi.fn();
+    engine.onRelayEventResponse = vi.fn();
+    /** Delivers `payload` under `tag` (none when undefined) over `transportType`. */
+    const deliver = async (
+      payload: object,
+      tag?: number,
+      transportType: string | undefined = "relay",
+    ) => {
+      plaintext = safeJsonStringify(payload);
+      await engine.onRelayMessage({
+        topic,
+        message: "envelope",
+        publishedAt: 0,
+        ...(transportType && { transportType }),
+        ...(tag !== undefined && { tag }),
+      });
+    };
+    const shown = () => engine.emitSessionRequest.mock.calls.map((call: any[]) => call[0].id);
+    return { client: c, engine, deliver, shown };
+  };
+  const sessionRequest = () =>
+    formatJsonRpcRequest(
+      "wc_sessionRequest",
+      { chainId: "eip155:1", request: { method: "personal_sign", params: ["0x68", "0xabc"] } },
+      nextId++,
+    );
+
+  it("passes a wc_sessionRequest under 1108", async () => {
+    const { engine, deliver, shown } = client();
+    const request = sessionRequest();
+    await deliver(request, 1108);
+    expect(shown()).toEqual([request.id]);
+    expect(engine.sendError).not.toHaveBeenCalled();
+  });
+
+  it("drops a wc_sessionRequest under another tag, and answers tag_mismatch", async () => {
+    for (const tag of [1109, 1100, 1101, 1102, 1116, 1117, 0]) {
+      const { client: c, engine, deliver, shown } = client();
+      const request = sessionRequest();
+      await deliver(request, tag);
+      expect(shown()).toEqual([]);
+      expect(engine.sendError).toHaveBeenCalledWith({
+        id: request.id,
+        topic,
+        error: TAG_MISMATCH,
+      });
+      expect(c.events.emit).toHaveBeenCalledWith("tag_mismatch", {
+        topic,
+        id: request.id,
+        method: "wc_sessionRequest",
+        tag,
+        expectedTag: 1108,
+        reason: "tag_mismatch",
+      });
+    }
+    expect(TAG_MISMATCH).toEqual({ code: -32600, message: "tag_mismatch" });
+  });
+
+  it("drops a request with no tag", async () => {
+    const { client: c, engine, deliver, shown } = client();
+    const request = sessionRequest();
+    await deliver(request, undefined);
+    expect(shown()).toEqual([]);
+    expect(engine.sendError).toHaveBeenCalledWith(
+      expect.objectContaining({ id: request.id, error: TAG_MISMATCH }),
+    );
+    expect(c.events.emit).toHaveBeenCalledWith("tag_mismatch", {
+      topic,
+      id: request.id,
+      method: "wc_sessionRequest",
+      expectedTag: 1108,
+      reason: "tag_mismatch",
+    });
+    // A message event with no transport type is treated as relay-delivered.
+    const { deliver: deliver2, shown: shown2 } = client();
+    await deliver2(sessionRequest(), undefined, undefined);
+    expect(shown2()).toEqual([]);
+  });
+
+  it("checks every method against its own tag", async () => {
+    const ping = (id: number) => formatJsonRpcRequest("wc_sessionPing", {}, id);
+    const { engine, deliver } = client();
+    await deliver(ping(1), 1114);
+    expect(engine.onSessionPingRequest).toHaveBeenCalledOnce();
+    await deliver(ping(2), 1108);
+    expect(engine.onSessionPingRequest).toHaveBeenCalledOnce();
+    expect(engine.sendError).toHaveBeenLastCalledWith({ id: 2, topic, error: TAG_MISMATCH });
+
+    // A proposal is refused like any other proposal the wallet won't show.
+    const propose = (id: number) => formatJsonRpcRequest("wc_sessionPropose", {}, id);
+    await deliver(propose(3), 1100);
+    expect(engine.onSessionProposeRequest).toHaveBeenCalledOnce();
+    await deliver(propose(4), 1108);
+    expect(engine.onSessionProposeRequest).toHaveBeenCalledOnce();
+    expect(engine.sendError).toHaveBeenLastCalledWith({
+      id: 4,
+      topic,
+      error: TAG_MISMATCH,
+      rpcOpts: { ttl: 300, prompt: false, tag: 1121 },
+    });
+  });
+
+  it("lets responses through under any tag, or none", async () => {
+    const { engine, deliver } = client();
+    for (const tag of [1109, 1108, 1100, undefined]) {
+      await deliver({ id: 1, jsonrpc: "2.0", result: true }, tag);
+    }
+    expect(engine.onRelayEventResponse).toHaveBeenCalledTimes(4);
+    expect(engine.sendError).not.toHaveBeenCalled();
+  });
+
+  it("checks a request replayed after a restart like its original delivery", async () => {
+    const { client: c, engine, shown } = client();
+    const ok = sessionRequest();
+    const bad = sessionRequest();
+    const linked = sessionRequest();
+    const envelopes: Record<string, object> = { ok, bad, linked };
+    const deliveries: Record<string, object> = {
+      ok: { tag: 1108, transportType: "relay" },
+      bad: { tag: 1109, transportType: "relay" },
+      linked: { transportType: "link_mode" },
+    };
+    c.session.keys = [topic];
+    c.core.crypto.decodePlaintext = vi.fn(async (_t: string, message: string) =>
+      safeJsonStringify(envelopes[message]),
+    );
+    c.core.relayer.messages.getWithoutAck = () => ({ [topic]: ["ok", "bad", "linked"] });
+    c.core.relayer.messages.getDelivery = (_t: string, message: string) => deliveries[message];
+    engine.initialized = true;
+    await engine.processPendingMessageEvents();
+    expect(shown()).toEqual([ok.id, linked.id]);
+    expect(engine.sendError).toHaveBeenCalledOnce();
+    expect(engine.sendError).toHaveBeenCalledWith(
+      expect.objectContaining({ id: bad.id, error: TAG_MISMATCH }),
+    );
+  });
+
+  it("observe (and an unset tagCheck) fires tag_mismatch and still shows the request", async () => {
+    for (const tagCheck of ["observe", undefined]) {
+      const { client: c, engine, deliver, shown } = client({ tagCheck });
+      const request = sessionRequest();
+      await deliver(request, 1109);
+      expect(shown()).toEqual([request.id]);
+      expect(engine.sendError).not.toHaveBeenCalled();
+      expect(c.events.emit).toHaveBeenCalledWith("tag_mismatch", {
+        topic,
+        id: request.id,
+        method: "wc_sessionRequest",
+        tag: 1109,
+        expectedTag: 1108,
+        reason: "tag_mismatch",
+      });
+      expect(c.logger.debug).toHaveBeenCalledWith(
+        expect.stringContaining("observed (tag_mismatch)"),
+      );
+      expect(c.logger.warn).not.toHaveBeenCalled();
+
+      // A ping under another tag, or none, is handled too.
+      const ping = formatJsonRpcRequest("wc_sessionPing", {}, nextId++);
+      await deliver(ping, undefined);
+      expect(engine.onSessionPingRequest).toHaveBeenCalledOnce();
+      expect(engine.sendError).not.toHaveBeenCalled();
+    }
+  });
+
+  it("off skips the check", async () => {
+    const { client: c, engine, deliver, shown } = client({ tagCheck: "off" });
+    const request = sessionRequest();
+    await deliver(request, 1109);
+    expect(shown()).toEqual([request.id]);
+    expect(engine.sendError).not.toHaveBeenCalled();
+    expect(c.events.emit).not.toHaveBeenCalledWith("tag_mismatch", expect.anything());
+    expect(c.logger.debug).not.toHaveBeenCalledWith(expect.stringContaining("tag_mismatch"));
+  });
+
+  it("defaults tagCheck to observe on SignClient", () => {
+    expect(new SignClient({ projectId: "test" }).tagCheck).toBe("observe");
+    expect(new SignClient({ projectId: "test", tagCheck: "enforce" }).tagCheck).toBe("enforce");
+  });
+
+  it("doesn't check link mode, which skips the Relay and has no tag", async () => {
+    const { engine, deliver, shown } = client();
+    const request = sessionRequest();
+    await deliver(request, undefined, "link_mode");
+    expect(shown()).toEqual([request.id]);
+    expect(engine.sendError).not.toHaveBeenCalled();
   });
 });

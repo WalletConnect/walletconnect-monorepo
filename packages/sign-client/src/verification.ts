@@ -12,7 +12,6 @@ import type {
   VerifyStatementInvalidReason,
   VerifyStatementKeys,
 } from "@walletconnect/utils";
-import { getDomain } from "tldts";
 import type { ProposalTypes, SignClientTypes, Verify } from "@walletconnect/types";
 
 /** An app the Relay vouches nothing for: unsigned, or on Sign v2. */
@@ -36,11 +35,18 @@ export const APP_SIGNATURE_DOMAIN_CHANGED = {
   message: "app_signature_domain_changed",
 };
 
-/** The errors a wallet answers a request it dropped for its App Signature with, as is. */
+/**
+ * The JSON-RPC error a client answers a relay-delivered request with when the envelope tag it came
+ * under isn't its method's request tag.
+ */
+export const TAG_MISMATCH = { code: -32600, message: "tag_mismatch" };
+
+/** The errors a wallet answers a request it dropped for its App Signature or tag with, as is. */
 export const APP_SIGNATURE_ERRORS: readonly { code: number; message: string }[] = [
   APP_SIGNATURE_MISMATCH,
   APP_SIGNATURE_REQUIRED,
   APP_SIGNATURE_DOMAIN_CHANGED,
+  TAG_MISMATCH,
 ];
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
@@ -63,12 +69,15 @@ export function asciiDomain(origin: string): string | undefined {
 }
 
 /**
- * The registrable domain (eTLD+1) of an ASCII hostname, per the Public Suffix List with its
- * private section (so "alice.github.io", not "github.io"). Undefined for an IP address or a bare
- * public suffix.
+ * The registrable domain a statement names (`claimed`) for the ASCII hostname `domain`, in its
+ * ASCII form: undefined unless it is `domain` or a parent of it, so a wallet never emphasises
+ * something `domain` doesn't end with. The SDK has no Public Suffix List of its own: WalletConnect
+ * computes it and signs it in the statement.
  */
-export function registrableDomain(domain: string): string | undefined {
-  return getDomain(domain, { allowPrivateDomains: true }) ?? undefined;
+export function registrableDomain(domain: string, claimed: string): string | undefined {
+  const ascii = asciiDomain(claimed);
+  if (!ascii) return undefined;
+  return domain === ascii || domain.endsWith(`.${ascii}`) ? ascii : undefined;
 }
 
 /** What a received statement is checked against, by default: the built-in keys, now. */
@@ -138,7 +147,8 @@ export function checkAppVerification(
   // A business name stands for Business verified: never without it.
   const organizationName = isVerified ? st.organizationName : undefined;
   const domain = asciiDomain(st.domain);
-  const registrable = domain ? registrableDomain(domain) : undefined;
+  const registrable =
+    domain && st.registrableDomain ? registrableDomain(domain, st.registrableDomain) : undefined;
   const isSimilarTo = st.isSimilarTo ?? relaySimilarTo;
   return {
     verification: {

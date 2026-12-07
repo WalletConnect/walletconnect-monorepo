@@ -65,6 +65,11 @@ export declare namespace RelayerTypes {
     attestation?: string;
     /** Verify v4: the Relay's view of the sending app, with its `appSignature`, if any. */
     appMetadata?: Record<string, unknown>;
+    /**
+     * The envelope tag the sender published with, as the Relay delivers it in the subscription
+     * data. Only relay-delivered messages have one: link mode messages don't.
+     */
+    tag?: number;
   }
 
   export interface RpcUrlParams {

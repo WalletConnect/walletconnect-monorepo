@@ -31,6 +31,7 @@ export const SIGN_CLIENT_EVENTS: Record<SignClientTypes.Event, SignClientTypes.E
   app_signature_required: "app_signature_required",
   app_signature_domain_changed: "app_signature_domain_changed",
   app_statement_invalid: "app_statement_invalid",
+  tag_mismatch: "tag_mismatch",
 };
 
 export const SIGN_CLIENT_STORAGE_OPTIONS = {

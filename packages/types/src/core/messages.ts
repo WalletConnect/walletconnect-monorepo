@@ -3,6 +3,18 @@ import { ICore } from "./core.js";
 
 export type MessageRecord = Record<string, string>;
 
+/**
+ * How an inbound message was delivered: the Relay's envelope tag, the transport, and what the Relay
+ * sent with it that the client's checks need (the legacy attestation, and Verify v4's
+ * `appMetadata` with the App Signature and identity statement).
+ */
+export interface MessageDelivery {
+  tag?: number;
+  transportType?: "relay" | "link_mode";
+  attestation?: string;
+  appMetadata?: Record<string, unknown>;
+}
+
 export abstract class IMessageTracker {
   public abstract messages: Map<string, MessageRecord>;
   public abstract messagesWithoutClientAck: Map<string, MessageRecord>;
@@ -22,11 +34,20 @@ export abstract class IMessageTracker {
     topic: string,
     message: string,
     direction?: "inbound" | "outbound",
+    /** How an inbound message was delivered, kept until the client acks it. */
+    delivery?: MessageDelivery,
   ): Promise<string>;
 
   public abstract get(topic: string): MessageRecord;
 
   public abstract getWithoutAck(topics: string[]): Record<string, string[]>;
+
+  /**
+   * How an inbound message the client hasn't acked yet was delivered (its envelope tag, transport,
+   * attestation and `appMetadata`), so a replay after a restart is checked like the original
+   * delivery.
+   */
+  public abstract getDelivery(topic: string, message: string): MessageDelivery | undefined;
 
   public abstract has(topic: string, message: string): boolean;
 

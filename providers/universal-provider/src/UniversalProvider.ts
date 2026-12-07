@@ -290,6 +290,8 @@ export class UniversalProvider implements IUniversalProvider {
         name: this.providerOpts.name,
         customStoragePrefix: this.providerOpts.customStoragePrefix,
         telemetryEnabled: this.providerOpts.telemetryEnabled,
+        appSignature: this.providerOpts.appSignature,
+        tagCheck: this.providerOpts.tagCheck,
       }));
 
     if (this.providerOpts.session) {

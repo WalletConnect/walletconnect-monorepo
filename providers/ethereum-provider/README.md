@@ -27,8 +27,34 @@ const provider = await EthereumProvider.init({
   qrModalOptions, // OPTIONAL - `undefined` by default
   client, // OPTIONAL existing @walletconnect/sign-client instance to reuse instead of creating a new one
   core, // OPTIONAL existing @walletconnect/core instance to share (ignored when `client` is provided)
+  appSignature, // OPTIONAL Verify v4: { callback } that returns the App Signature JWT (ignored when `client` is provided)
+  tagCheck, // OPTIONAL Verify v4: "off" | "observe" (default) | "enforce", for a request under another method's tag (ignored when `client` is provided)
 });
 ```
+
+### App Signatures (Verify v4)
+
+Pass `appSignature` to sign the session proposal and every request, so wallets can show your app's verified domain. The callback usually fetches the JWT from your backend (see `@walletconnect/app-signature`):
+
+```typescript
+const provider = await EthereumProvider.init({
+  projectId,
+  optionalChains: [1],
+  showQrModal: true,
+  appSignature: {
+    callback: async ({ requestJson, cnx }) => {
+      const res = await fetch("/api/app-signature", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ requestJson, cnx }),
+      });
+      return { appSignature: (await res.json()).appSignature };
+    },
+  },
+});
+```
+
+If the callback throws, the call fails with `app_signature_failed` and nothing is sent unsigned.
 
 ## Display WalletConnectModal with QR code / Handle connection URI
 

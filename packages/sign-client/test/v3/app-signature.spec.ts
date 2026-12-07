@@ -32,7 +32,7 @@ const initV2Only = (o: ReturnType<typeof opts>) => {
 
 const b64u = (s: string) => createHash("sha256").update(s, "utf8").digest("base64url");
 const jwt = (claims: object) =>
-  [{ alg: "ES256", typ: "JWT" }, claims, "sig"]
+  [{ alg: "ES384", typ: "JWT" }, claims, "sig"]
     .map((p) => Buffer.from(typeof p === "string" ? p : JSON.stringify(p)).toString("base64url"))
     .join(".");
 const claimsOf = (token: string) =>

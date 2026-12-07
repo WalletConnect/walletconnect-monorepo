@@ -210,6 +210,11 @@ export type ChainsProps =
  * @note `client` and `core` (inherited from `UniversalProviderOpts`) accept an existing
  * `@walletconnect/sign-client` or `@walletconnect/core` instance to reuse instead of creating new ones.
  * `client` takes precedence over `core`.
+ * @note `appSignature` (inherited from `UniversalProviderOpts`) signs the session proposal and every
+ * request for Verify v4. It is ignored when `client` is provided: set it on that client instead.
+ * @note `tagCheck` (inherited from `UniversalProviderOpts`) is what to do with a request that came
+ * under another method's tag: `off`, `observe` (the default) or `enforce`. Ignored when `client` is
+ * provided.
  */
 export type EthereumProviderOptions = {
   projectId: string;
@@ -604,6 +609,8 @@ export class EthereumProvider implements IEthereumProvider {
       logger: opts.logger,
       client: opts.client,
       core: opts.core,
+      appSignature: opts.appSignature,
+      tagCheck: opts.tagCheck,
     });
     this.registerEventListeners();
     await this.loadPersistedSession();
