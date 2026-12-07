@@ -114,9 +114,11 @@ const jws = (key: KeyObject, header: object, claims: object, hash = "sha384") =>
   const sig = sign(hash, Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
   return `${input}.${sig.toString("base64url")}`;
 };
-/** An App Signature by the app key. */
-const appJwt = (claims: object, key: KeyObject = appKey.privateKey) =>
-  jws(key, { alg: "ES384", kid: "app-1" }, claims);
+/** The app key's `kid` in a statement: its RFC 7638 thumbprint. */
+const APP_KID = jwkThumbprint(publicJwk(appKey.publicKey))!;
+/** An App Signature by the app key, its `kid` the key's thumbprint. */
+const appJwt = (claims: object, key: KeyObject = appKey.privateKey, kid: string = APP_KID) =>
+  jws(key, { alg: "ES384", kid }, claims);
 const nowS = () => Math.floor(Date.now() / 1000);
 /** A valid statement's claims for `domain`: Business verified as "App" by "Example Inc.". */
 const statementClaims = (domain: string, over: object = {}) => {
@@ -125,8 +127,7 @@ const statementClaims = (domain: string, over: object = {}) => {
     domain,
     // The last two labels: right for the test domains, which have no multi-label public suffix.
     registrableDomain: domain.split(".").slice(-2).join("."),
-    keys: [jwkThumbprint(jwk)],
-    jwks: [{ ...jwk, kid: "app-1" }],
+    jwks: [{ ...jwk, kid: jwkThumbprint(jwk) }],
     isVerified: true,
     name: "App",
     organizationName: "Example Inc.",
@@ -149,11 +150,8 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
   const plaintext = '{"id":1,"jsonrpc":"2.0","method":"wc_sessionRequest","params":{}}';
   const DOMAIN = "app.example.com";
   const bound = { iss: DOMAIN, sub: b64u(plaintext) };
-  /** As the Relay delivers it: plain fields that say otherwise, which are ignored. */
+  /** As the Relay delivers it: the App Signature and the statement, nothing else. */
   const signed = (claims: object = bound, md: object = {}) => ({
-    origin: "https://bank.example",
-    name: "Bank",
-    isVerified: false,
     statement: statementOf(statementClaims(DOMAIN)),
     ...md,
     appSignature: appJwt(claims),
@@ -173,6 +171,9 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
         isScam: false,
       },
     });
+    // Plain identity fields an older Relay still sends are ignored.
+    const stray = { origin: "https://bank.example", name: "Bank", icon: "https://b" };
+    expect(check(signed(bound, { ...stray, isVerified: false }))).toEqual(check(signed()));
     // Domain verified: the domain only, never a business name.
     const domainOnly = statementOf(
       statementClaims(DOMAIN, { isVerified: false, name: undefined, icon: undefined }),
@@ -224,6 +225,22 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
     expect(reason({ statement: statementOf(statementClaims("other.example.com")) })).toBe(
       "statement_domain_mismatch",
     );
+    // a listed key whose kid isn't its thumbprint: another key's, the app's own, or none
+    const jwk = publicJwk(appKey.publicKey);
+    const otherJwk = publicJwk(generateKeyPairSync("ec", { namedCurve: "P-384" }).publicKey);
+    for (const jwks of [
+      [{ ...jwk, kid: jwkThumbprint(otherJwk) }],
+      [{ ...jwk, kid: "app-1" }],
+      [jwk],
+      [{ ...jwk, kid: APP_KID }, otherJwk],
+    ]) {
+      expect(reason({ statement: statementOf(statementClaims(DOMAIN, { jwks })) })).toBe(
+        "statement_malformed",
+      );
+    }
+    // a leftover `keys` list is ignored: it never vouches for a key `jwks` doesn't carry
+    const leftover = statementOf(statementClaims(DOMAIN, { keys: [jwkThumbprint(otherJwk)] }));
+    expect(check(signed(bound, { statement: leftover }))?.statementInvalid).toBeUndefined();
     // isVerified missing, or not a boolean (the old `tier` string)
     for (const isVerified of [undefined, "verified", 1, null]) {
       expect(reason({ statement: statementOf(statementClaims(DOMAIN, { isVerified })) })).toBe(
@@ -266,13 +283,11 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
     });
     // ... nor for the app's JWT, even when the statement lists its P-256 key
     const p256Jwk = publicJwk(p256.publicKey);
+    const p256Kid = jwkThumbprint(p256Jwk);
     const listsP256 = statementOf(
-      statementClaims(DOMAIN, {
-        keys: [jwkThumbprint(p256Jwk)],
-        jwks: [{ ...p256Jwk, kid: "app-1" }],
-      }),
+      statementClaims(DOMAIN, { jwks: [{ ...p256Jwk, kid: p256Kid }] }),
     );
-    const es256App = jws(p256.privateKey, { alg: "ES256", kid: "app-1" }, bound, "sha256");
+    const es256App = jws(p256.privateKey, { alg: "ES256", kid: p256Kid }, bound, "sha256");
     expect(
       checkAppVerification(
         { ...signed(), ...warnings, statement: listsP256, appSignature: es256App },
@@ -340,6 +355,19 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
     expect(registrableDomain("app.example.com", "example.com")).toBe("example.com");
   });
 
+  it("checks the app's JWT under a kid of its own, or none, against every listed key", () => {
+    const own = { ...bound };
+    for (const kid of ["app-1", ""]) {
+      const md = {
+        ...signed(),
+        appSignature: kid
+          ? appJwt(own, undefined, kid)
+          : jws(appKey.privateKey, { alg: "ES384" }, own),
+      };
+      expect(check(md)?.verification.isVerified).toBe(true);
+    }
+  });
+
   it("ignores a cth older backends still sign", () => {
     expect(check(signed({ ...bound, cth: b64u("anything") }))?.verification.domain).toBe(DOMAIN);
   });
@@ -405,7 +433,6 @@ describe("Verify v4 on Sign v2: a wallet hashes the bytes it decrypted", () => {
     return { client, engine, deliver };
   };
   const signed = (sub: string) => ({
-    origin: "https://app.example",
     statement: statementOf(statementClaims("app.example")),
     appSignature: appJwt({ iss: "app.example", sub }),
   });
@@ -437,7 +464,6 @@ describe("Verify v4 on Sign v2: a wallet hashes the bytes it decrypted", () => {
     const [h, , sig] = md.statement.split(".");
     const altered = {
       ...md,
-      name: "Bank",
       statement: [h, enc(statementClaims("app.example", { name: "Bank" })), sig].join("."),
     };
     const { client, engine, deliver } = wallet(altered);
@@ -482,7 +508,6 @@ describe("Verify v4 on Sign v2: a session stays signed", () => {
       ),
     );
   const by = (iss: string, plaintext: string) => ({
-    origin: `https://${iss}`,
     appSignature: jwt({ iss, sub: b64u(plaintext) }),
   });
 

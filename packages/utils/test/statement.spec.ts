@@ -55,15 +55,20 @@ function jws(key: TestKey, header: object, claims: object) {
 
 const DOMAIN = "example.com";
 
-/** A statement for DOMAIN listing `appJwks`, signed by `key` under kid "stmt". */
-function statementBy(key: TestKey, alg: string, appJwks: VerifyStatementJwk[]) {
+/** `jwk` with `kid` its thumbprint, as the organization service lists it. */
+const withKid = (jwk: VerifyStatementJwk) => ({ ...jwk, kid: jwkThumbprint(jwk) });
+
+/**
+ * A statement for DOMAIN listing `appJwks` (each given `kid` its thumbprint unless `raw`), signed
+ * by `key` under kid "stmt".
+ */
+function statementBy(key: TestKey, alg: string, appJwks: VerifyStatementJwk[], raw = false) {
   return jws(
     key,
     { alg, typ: "wc-verify-statement+jwt", kid: "stmt" },
     {
       domain: DOMAIN,
-      keys: appJwks.map((k) => jwkThumbprint(k)),
-      jwks: appJwks,
+      jwks: raw ? appJwks : appJwks.map(withKid),
       isVerified: false,
       iat: nowS(),
       exp: nowS() + 600,
@@ -150,6 +155,47 @@ describe("Verify v4 ML-DSA-44", () => {
       nowS: nowS(),
     });
     expect(r).toEqual({ invalid: "statement_unknown_key" });
+  });
+
+  it("rejects a statement whose key's kid isn't its thumbprint, or has none", () => {
+    const ec = p384Key();
+    const app = p384Key();
+    const pq = mlDsaKey();
+    const check = (jwks: VerifyStatementJwk[]) => {
+      const r = verifyStatement(statementBy(ec, "ES384", jwks, true), DOMAIN, {
+        keys: { stmt: ec.jwk },
+        nowS: nowS(),
+      });
+      return "invalid" in r ? r.invalid : r.statement.jwks.map((k) => k.kid);
+    };
+    expect(check([withKid(app.jwk), withKid(pq.jwk)])).toEqual([
+      jwkThumbprint(app.jwk),
+      jwkThumbprint(pq.jwk),
+    ]);
+    // another key's thumbprint, the app's own kid, none at all
+    expect(check([withKid(app.jwk), { ...pq.jwk, kid: jwkThumbprint(app.jwk) }])).toBe(
+      "statement_malformed",
+    );
+    expect(check([{ ...app.jwk, kid: "app-1" }])).toBe("statement_malformed");
+    expect(check([app.jwk])).toBe("statement_malformed");
+  });
+
+  it("checks the app's JWT with the key its kid names, else with every key of its alg", () => {
+    const ec = p384Key();
+    const a = p384Key();
+    const b = p384Key();
+    const statement = verified(statementBy(ec, "ES384", [a.jwk, b.jwk]), ec.jwk);
+    const byB = (kid?: string) =>
+      isSignedByStatementKey(
+        jws(b, { alg: "ES384", ...(kid && { kid }) }, { iss: DOMAIN }),
+        statement,
+      );
+    expect(byB(jwkThumbprint(b.jwk))).toBe(true);
+    // a's thumbprint names a: b's signature doesn't verify under it
+    expect(byB(jwkThumbprint(a.jwk))).toBe(false);
+    // no kid, or the app's own kid naming no listed key: every key is tried
+    expect(byB()).toBe(true);
+    expect(byB("app-1")).toBe(true);
   });
 
   it("thumbprints an AKP key over alg, kty and pub (RFC 7638), with SHA-256", () => {
