@@ -8,7 +8,7 @@
 
 - **`verifyContext` is replaced by `verification: Verify.AppVerification`** on `session_proposal`, `session_request`, `session_authenticate`, pending session requests and pending authenticate requests:
   - `{ domain?, registrableDomain?, name?, icon?, isVerified, isScam, isSimilarTo? }`. `domain` is always ASCII (punycode, never Unicode) and `registrableDomain` its eTLD+1 per the Public Suffix List: show the ASCII form, never truncate the registrable domain, and emphasise it. There is no `validation` (`VALID` / `INVALID` / `UNKNOWN`) and no state: show whatever is present.
-  - **Sign v3:** every field comes from the Relay's `appMetadata`, once the SDK checked the app's signature is for that message. An unsigned request gives `{ isVerified: false, isScam }`.
+  - **Sign v3:** every field comes from WalletConnect's signed statement, `appMetadata.statement` (the Relay sends only `appSignature` and `statement`), once the SDK checked the statement and that the app's signature is for that message and by one of the statement's keys. An unsigned request gives `{ isVerified: false, isScam }`.
   - **Sign v2:** `{ isVerified: false, isScam }`, with `isScam` from the legacy attestation, which never gives a domain, name or icon. When the Relay delivers `appMetadata` on Sign v2 (`message_v2.received` or `irn_subscription` data), the same rules as Sign v3 apply to it, mismatch included.
   - The app's JWT is read from `appMetadata.appSignature`. It isn't exposed in `verification`.
 - **A mismatched App Signature is not shown at all (Sign v3, and Sign v2 with `appMetadata`).**

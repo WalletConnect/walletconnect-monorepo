@@ -10,8 +10,8 @@ import { concat, fromString, toString } from "uint8arrays";
  *
  * The Relay forwards the statement verbatim as `appMetadata.statement` next to the app's JWT: a
  * compact JWS, ES384 or ML-DSA-44 ({@link VERIFY_ALGS}), header `typ` {@link VERIFY_STATEMENT_TYP} and `kid`, with claims `domain`,
- * `keys` (RFC 7638 thumbprints of the keys the app's organization may sign with), `jwks` (those
- * keys), `isVerified` (Business verified), `name`, `organizationName`, `icon`, `registrableDomain`,
+ * `jwks` (the keys the app's organization may sign with, each with `kid` its RFC 7638 thumbprint;
+ * a statement whose key's `kid` isn't its thumbprint is rejected), `isVerified` (Business verified), `name`, `organizationName`, `icon`, `registrableDomain`,
  * `iconHash`, `isScam`, `isSimilarTo`, `requireSignatures`, `iat` and `exp` (`iat` + 10 minutes).
  * WalletConnect signs no statement for a blocked domain. The same
  * rules as the Sign v3 SDK's (yttrium `crates/sign-v3/src/protocol/statement.rs`).
@@ -35,7 +35,8 @@ const ML_DSA_44_PUBLIC_KEY_LENGTH = 1312;
 
 /**
  * A public key as a JWK: EC P-384 (`crv`, `x`, `y`, and `alg` ES384 if any), or AKP ML-DSA-44
- * (`alg` ML-DSA-44, `pub`). Other members (`kid`, `use`) are ignored.
+ * (`alg` ML-DSA-44, `pub`). In a statement's `jwks`, `kid` is the key's RFC 7638 thumbprint; other
+ * members (`use`) are ignored.
  */
 export interface VerifyStatementJwk {
   kty: string;
@@ -82,7 +83,7 @@ export interface VerifiedStatement {
   icon?: string;
   isScam: boolean;
   isSimilarTo?: string;
-  /** The app's keys, each listed by thumbprint in `keys`. */
+  /** The app's keys, each with `kid` its RFC 7638 thumbprint. */
   jwks: VerifyPublicKey[];
 }
 
@@ -248,21 +249,19 @@ function check(jwsText: string, iss: string, ctx: VerifyStatementContext): Verif
   const domain = str("domain");
   if (domain !== iss) throw new Invalid("statement_domain_mismatch");
   if (typeof c.isVerified !== "boolean") throw new Invalid("statement_malformed");
-  if (!Array.isArray(c.keys) || !c.keys.every((k) => typeof k === "string")) {
-    throw new Invalid("statement_malformed");
-  }
   if (!Array.isArray(c.jwks)) throw new Invalid("statement_malformed");
-  const thumbprints = c.keys as string[];
   const jwks: VerifiedStatement["jwks"] = [];
   for (const jwk of c.jwks as Record<string, unknown>[]) {
     if (!jwk || typeof jwk !== "object" || Array.isArray(jwk)) {
       throw new Invalid("statement_malformed");
     }
-    // Only a key whose thumbprint the statement lists.
+    // A key type with no thumbprint here is skipped (a later kind this SDK can't use).
     const thumbprint = jwkThumbprint(jwk as VerifyStatementJwk);
-    if (!thumbprint || !thumbprints.includes(thumbprint)) continue;
+    if (!thumbprint) continue;
+    // Its `kid` must be its thumbprint, recomputed: the statement is rejected otherwise.
+    if (jwk.kid !== thumbprint) throw new Invalid("statement_malformed");
     const key = publicKeyOf(jwk);
-    if (key) jwks.push({ ...(typeof jwk.kid === "string" && { kid: jwk.kid }), ...key });
+    if (key) jwks.push({ kid: thumbprint, ...key });
   }
   return {
     domain,
@@ -278,14 +277,14 @@ function check(jwsText: string, iss: string, ctx: VerifyStatementContext): Verif
 }
 
 /**
- * Is the app's JWT signed by one of the statement's keys (the one its `kid` names, if it names
- * one)?
+ * Is the app's JWT signed by one of the statement's keys? When its `kid` is one of the keys'
+ * thumbprints, only that key; otherwise (no `kid`, or the app's own `kid` naming none) any key of
+ * the JWT's `alg`, as every listed key is equally the organization's.
  */
 export function isSignedByStatementKey(jwt: string, statement: VerifiedStatement): boolean {
   const jws = splitJws(jwt);
   if (!jws) return false;
   const kid = typeof jws.header.kid === "string" ? jws.header.kid : undefined;
-  return statement.jwks
-    .filter((k) => !kid || !k.kid || k.kid === kid)
-    .some((k) => verifies(jws, k));
+  const named = statement.jwks.filter((k) => kid !== undefined && k.kid === kid);
+  return (named.length ? named : statement.jwks).some((k) => verifies(jws, k));
 }
