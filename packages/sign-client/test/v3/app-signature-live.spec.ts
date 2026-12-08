@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHash, webcrypto } from "crypto";
 import type { SignClientTypes, Verify } from "@walletconnect/types";
+import { jwkThumbprint } from "@walletconnect/utils";
 import { AppSignatureRefusedError, SignClient } from "../../src/index.js";
 import { V3Client } from "../../src/v3/client.js";
 
@@ -37,9 +38,13 @@ const next = <E extends SignClientTypes.Event>(client: SignClient, event: E) =>
 const b64u = (b: Uint8Array | string) => Buffer.from(b).toString("base64url");
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("base64url");
 
-/** The app's backend: an ES384 JWT with the domain's published key. */
+/**
+ * The app's backend: an ES384 JWT with the domain's published key, its `kid` the key's RFC 7638
+ * thumbprint (not the JWK's own `kid`), as wallets and the Relay require.
+ */
 function backend(privateJwk: string) {
-  const parsed = JSON.parse(privateJwk) as webcrypto.JsonWebKey & { kid?: string };
+  const parsed = JSON.parse(privateJwk) as webcrypto.JsonWebKey;
+  const kid = jwkThumbprint({ kty: parsed.kty!, crv: parsed.crv, x: parsed.x, y: parsed.y });
   const key = webcrypto.subtle.importKey(
     "jwk",
     parsed,
@@ -70,7 +75,7 @@ function backend(privateJwk: string) {
       sub: sha(subject),
       exp: Math.floor(Date.now() / 1000) + 120,
     };
-    const header = { alg: "ES384", typ: "JWT", ...(parsed.kid ? { kid: parsed.kid } : {}) };
+    const header = { alg: "ES384", typ: "JWT", kid };
     const input = `${b64u(JSON.stringify(header))}.${b64u(JSON.stringify(claims))}`;
     const sig = await webcrypto.subtle.sign(
       { name: "ECDSA", hash: "SHA-384" },

@@ -355,16 +355,20 @@ describe("Verify v4 on Sign v2: what a wallet derives from appMetadata", () => {
     expect(registrableDomain("app.example.com", "example.com")).toBe("example.com");
   });
 
-  it("checks the app's JWT under a kid of its own, or none, against every listed key", () => {
-    const own = { ...bound };
-    for (const kid of ["app-1", ""]) {
-      const md = {
-        ...signed(),
-        appSignature: kid
-          ? appJwt(own, undefined, kid)
-          : jws(appKey.privateKey, { alg: "ES384" }, own),
-      };
-      expect(check(md)?.verification.isVerified).toBe(true);
+  it("checks the app's JWT only under its key's thumbprint as kid", () => {
+    // the listed key's thumbprint: verified
+    expect(check(signed())?.verification.isVerified).toBe(true);
+    // no kid, a kid of the app's own for the listed key, or the thumbprint of a key the
+    // statement doesn't list (signed by it): unverified, though delivered
+    const other = generateKeyPairSync("ec", { namedCurve: "P-384" });
+    for (const appSignature of [
+      jws(appKey.privateKey, { alg: "ES384" }, bound),
+      appJwt(bound, undefined, "app-1"),
+      appJwt(bound, other.privateKey, jwkThumbprint(publicJwk(other.publicKey))!),
+    ]) {
+      const checked = check({ ...signed(), appSignature });
+      expect(checked?.verification).toEqual({ isVerified: false, isScam: false });
+      expect(checked?.statementInvalid).toBe("statement_app_key_mismatch");
     }
   });
 

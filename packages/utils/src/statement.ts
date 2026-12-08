@@ -277,14 +277,13 @@ function check(jwsText: string, iss: string, ctx: VerifyStatementContext): Verif
 }
 
 /**
- * Is the app's JWT signed by one of the statement's keys? When its `kid` is one of the keys'
- * thumbprints, only that key; otherwise (no `kid`, or the app's own `kid` naming none) any key of
- * the JWT's `alg`, as every listed key is equally the organization's.
+ * Is the app's JWT signed by the statement's key its `kid` names? `kid` must be the RFC 7638
+ * thumbprint of one of the statement's keys, and only that key is tried: a JWT with no `kid`, or
+ * one naming no listed key by thumbprint (the app's own name for the key included), is rejected.
  */
 export function isSignedByStatementKey(jwt: string, statement: VerifiedStatement): boolean {
   const jws = splitJws(jwt);
-  if (!jws) return false;
-  const kid = typeof jws.header.kid === "string" ? jws.header.kid : undefined;
-  const named = statement.jwks.filter((k) => kid !== undefined && k.kid === kid);
-  return (named.length ? named : statement.jwks).some((k) => verifies(jws, k));
+  if (!jws || typeof jws.header.kid !== "string") return false;
+  const kid = jws.header.kid;
+  return statement.jwks.some((k) => k.kid === kid && verifies(jws, k));
 }

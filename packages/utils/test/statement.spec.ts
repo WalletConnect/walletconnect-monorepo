@@ -108,16 +108,19 @@ describe("Verify v4 ML-DSA-44", () => {
     const stmtKey = mlDsaKey();
     const app = p384Key();
     const statement = verified(statementBy(stmtKey, "ML-DSA-44", [app.jwk]), stmtKey.jwk);
-    const appJwt = jws(app, { alg: "ES384" }, { iss: DOMAIN, sub: "s" });
+    const appJwt = jws(
+      app,
+      { alg: "ES384", kid: jwkThumbprint(app.jwk) },
+      { iss: DOMAIN, sub: "s" },
+    );
     expect(isSignedByStatementKey(appJwt, statement)).toBe(true);
 
     const ecStmt = p384Key();
     const pqApp = mlDsaKey();
     const both = verified(statementBy(ecStmt, "ES384", [app.jwk, pqApp.jwk]), ecStmt.jwk);
     expect(both.jwks.map((k) => k.alg)).toEqual(["ES384", "ML-DSA-44"]);
-    expect(isSignedByStatementKey(jws(pqApp, { alg: "ML-DSA-44" }, { iss: DOMAIN }), both)).toBe(
-      true,
-    );
+    const pqJwt = jws(pqApp, { alg: "ML-DSA-44", kid: jwkThumbprint(pqApp.jwk) }, { iss: DOMAIN });
+    expect(isSignedByStatementKey(pqJwt, both)).toBe(true);
   });
 
   it("picks the algorithm from the header: a key of another algorithm never verifies", () => {
@@ -133,9 +136,9 @@ describe("Verify v4 ML-DSA-44", () => {
     // a header naming the other algorithm: its signature has the wrong length
     expect(check(statementBy(pq, "ES384", []), pq.jwk)).toBe("statement_malformed");
     expect(check(statementBy(ec, "ML-DSA-44", []), ec.jwk)).toBe("statement_malformed");
-    // the app's JWT: an ML-DSA-44 key listed, an ES384 header
+    // the app's JWT: an ML-DSA-44 key listed, an ES384 header under its thumbprint
     const statement = verified(statementBy(ec, "ES384", [pq.jwk]), ec.jwk);
-    const forged = jws(pq, { alg: "ES384" }, { iss: DOMAIN });
+    const forged = jws(pq, { alg: "ES384", kid: jwkThumbprint(pq.jwk) }, { iss: DOMAIN });
     expect(isSignedByStatementKey(forged, statement)).toBe(false);
   });
 
@@ -180,22 +183,43 @@ describe("Verify v4 ML-DSA-44", () => {
     expect(check([app.jwk])).toBe("statement_malformed");
   });
 
-  it("checks the app's JWT with the key its kid names, else with every key of its alg", () => {
+  it("checks the app's JWT only with the key whose thumbprint its kid is", () => {
     const ec = p384Key();
     const a = p384Key();
     const b = p384Key();
-    const statement = verified(statementBy(ec, "ES384", [a.jwk, b.jwk]), ec.jwk);
+    const pq = mlDsaKey();
+    const statement = verified(statementBy(ec, "ES384", [a.jwk, b.jwk, pq.jwk]), ec.jwk);
     const byB = (kid?: string) =>
       isSignedByStatementKey(
-        jws(b, { alg: "ES384", ...(kid && { kid }) }, { iss: DOMAIN }),
+        jws(b, { alg: "ES384", ...(kid !== undefined && { kid }) }, { iss: DOMAIN }),
         statement,
       );
+    // b's thumbprint: verified
     expect(byB(jwkThumbprint(b.jwk))).toBe(true);
-    // a's thumbprint names a: b's signature doesn't verify under it
+    // a's thumbprint names a: b's signature isn't tried under b
     expect(byB(jwkThumbprint(a.jwk))).toBe(false);
-    // no kid, or the app's own kid naming no listed key: every key is tried
-    expect(byB()).toBe(true);
-    expect(byB("app-1")).toBe(true);
+    // no kid, though b is listed
+    expect(byB()).toBe(false);
+    // the app's own kid for b, or b's thumbprint with another case: no listed key's thumbprint
+    expect(byB("app-1")).toBe(false);
+    expect(byB(jwkThumbprint(b.jwk)!.toUpperCase())).toBe(false);
+    // the thumbprint of a key the statement doesn't list, signed by that key
+    const c = p384Key();
+    expect(
+      isSignedByStatementKey(
+        jws(c, { alg: "ES384", kid: jwkThumbprint(c.jwk) }, { iss: DOMAIN }),
+        statement,
+      ),
+    ).toBe(false);
+    // ML-DSA-44 alike: its thumbprint verifies, no kid or a custom kid doesn't
+    const byPq = (kid?: string) =>
+      isSignedByStatementKey(
+        jws(pq, { alg: "ML-DSA-44", ...(kid !== undefined && { kid }) }, { iss: DOMAIN }),
+        statement,
+      );
+    expect(byPq(jwkThumbprint(pq.jwk))).toBe(true);
+    expect(byPq()).toBe(false);
+    expect(byPq("pq-1")).toBe(false);
   });
 
   it("thumbprints an AKP key over alg, kty and pub (RFC 7638), with SHA-256", () => {
