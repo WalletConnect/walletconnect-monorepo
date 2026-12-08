@@ -14,7 +14,10 @@ export interface AppSignaturePublicJwk {
   crv: "P-384";
   x: string;
   y: string;
-  /** Names the key in the JWT header, so the Relay tries only this key. */
+  /**
+   * The key's name in the domain's document. Not what App Signatures carry: their header `kid` is
+   * always the key's RFC 7638 thumbprint ({@link jwkThumbprint}).
+   */
   kid?: string;
   alg?: "ES384";
   use?: "sig";
@@ -47,7 +50,10 @@ export const MAX_DOCUMENT_ORGANIZATIONS = 32;
 export const MAX_DOCUMENT_PROJECTS = 256;
 const MAX_ID_LEN = 128;
 
-/** RFC 7638 thumbprint (SHA-256) of a P-384 JWK: the `kid` a key gets when it names none. */
+/**
+ * RFC 7638 thumbprint (SHA-256) of a P-384 JWK: the header `kid` of every App Signature it makes,
+ * which wallets and the Relay require, and the document `kid` a key gets when it names none.
+ */
 export function jwkThumbprint(jwk: { crv: string; kty: string; x: string; y: string }): string {
   const canonical = JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y });
   return b64u(createHash("sha256").update(canonical, "utf8").digest());

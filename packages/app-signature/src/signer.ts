@@ -17,6 +17,7 @@ import {
   type AppSignaturePrivateJwk,
   type AppSignaturePublicJwk,
   isP384PublicJwk,
+  jwkThumbprint,
   publicJwkOf,
   toPrivateKey,
 } from "./keys.js";
@@ -87,10 +88,11 @@ export type AppSignatureKey =
       /** Signs with ES384; see {@link Es384Signer}. */
       sign: Es384Signer;
       /**
-       * The key's public JWK. Recommended: each signature is checked against it before it's
-       * returned, so a misconfigured KMS key fails here, not at the Relay.
+       * The key's public JWK. Required: the header `kid` is its RFC 7638 thumbprint, and each
+       * signature is checked against it before it's returned, so a misconfigured KMS key fails
+       * here, not at the Relay.
        */
-      publicJwk?: AppSignaturePublicJwk;
+      publicJwk: AppSignaturePublicJwk;
     };
 
 export interface AppSignerOptions<User = unknown> {
@@ -99,12 +101,8 @@ export interface AppSignerOptions<User = unknown> {
    * non-ASCII names. The signer never signs for any other.
    */
   domain: string | string[];
+  /** The header `kid` is always this key's RFC 7638 thumbprint, whatever its JWK's `kid`. */
   key: AppSignatureKey;
-  /**
-   * The `kid` to put in the header. Default: the JWK's `kid`, else none (the Relay then tries
-   * every key of the domain). Set it to the `kid` the document publishes the key under.
-   */
-  kid?: string;
   /** Decides what gets signed. Required: there is no "sign anything" default. */
   policy: Policy<User>;
   /** Seconds until `exp`. Default {@link DEFAULT_LIFETIME_S}; at most {@link MAX_SIGNER_LIFETIME_S}. */
@@ -152,8 +150,8 @@ export interface AppSigner<User = unknown> {
   check(input: SignInput<User>): Promise<AppSignatureRefusedError | undefined>;
   /** The domains it signs for. */
   readonly domains: readonly string[];
-  /** The header `kid`, if any. */
-  readonly kid?: string;
+  /** The header `kid`: the key's RFC 7638 thumbprint. */
+  readonly kid: string;
 }
 
 /**
@@ -185,28 +183,25 @@ export function createAppSigner<User = unknown>(options: AppSignerOptions<User>)
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
 
   let signer: Es384Signer;
-  let publicJwk: AppSignaturePublicJwk | undefined;
-  let kid = options.kid;
+  let publicJwk: AppSignaturePublicJwk;
   const key = options.key as { sign?: unknown; publicJwk?: AppSignaturePublicJwk };
   if (key && typeof key.sign === "function" && typeof (key as KeyObject).export !== "function") {
     signer = key.sign as Es384Signer;
-    if (key.publicJwk !== undefined) {
-      if (!isP384PublicJwk(key.publicJwk)) throw new Error("publicJwk isn't a P-384 public JWK");
-      publicJwk = key.publicJwk;
+    if (key.publicJwk === undefined) {
+      throw new Error("publicJwk is required: the header kid is its RFC 7638 thumbprint");
     }
-    kid ??= key.publicJwk?.kid;
+    if (!isP384PublicJwk(key.publicJwk)) throw new Error("publicJwk isn't a P-384 public JWK");
+    publicJwk = key.publicJwk;
   } else {
     const privateKey = toPrivateKey(options.key as KeyObject | JsonWebKey);
     signer = keySigner(privateKey);
     publicJwk = publicJwkOf(privateKey);
-    kid ??= (options.key as { kid?: string }).kid;
   }
-  const verifyKey =
-    publicJwk &&
-    createPublicKey({
-      key: { kty: "EC", crv: "P-384", x: publicJwk.x, y: publicJwk.y },
-      format: "jwk",
-    });
+  const kid = jwkThumbprint(publicJwk);
+  const verifyKey = createPublicKey({
+    key: { kty: "EC", crv: "P-384", x: publicJwk.x, y: publicJwk.y },
+    format: "jwk",
+  });
 
   const refuse = (code: AppSignatureRefusalCode, reason: string) =>
     new AppSignatureRefusedError(code, reason);
@@ -316,7 +311,7 @@ export function createAppSigner<User = unknown>(options: AppSignerOptions<User>)
 
   return {
     domains,
-    ...(kid !== undefined && { kid }),
+    kid,
     async check(input) {
       const prepared = await prepare(input);
       return prepared instanceof AppSignatureRefusedError ? prepared : undefined;
@@ -331,16 +326,14 @@ export function createAppSigner<User = unknown>(options: AppSignerOptions<User>)
         ...(prepared.cnx !== undefined && { cnx: prepared.cnx }),
       };
       const appSignature = await signJwt(claims, signer, kid);
-      if (verifyKey) {
-        const [h, c, s] = appSignature.split(".");
-        const ok = nodeVerify(
-          "sha384",
-          Buffer.from(`${h}.${c}`, "ascii"),
-          { key: verifyKey, dsaEncoding: "ieee-p1363" },
-          Buffer.from(s, "base64url"),
-        );
-        if (!ok) throw new Error("the key signed with doesn't match its publicJwk");
-      }
+      const [h, c, s] = appSignature.split(".");
+      const ok = nodeVerify(
+        "sha384",
+        Buffer.from(`${h}.${c}`, "ascii"),
+        { key: verifyKey, dsaEncoding: "ieee-p1363" },
+        Buffer.from(s, "base64url"),
+      );
+      if (!ok) throw new Error("the key signed with doesn't match its publicJwk");
       return { appSignature, claims };
     },
   };

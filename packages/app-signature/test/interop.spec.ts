@@ -21,7 +21,7 @@ import { RELAY, relayKey, relayStyleJwt } from "./shared.js";
 const signAll = () => true;
 const user = { id: "u1" };
 
-/** The Relay's signer: key 1, kid k1, its domain and clock. */
+/** The Relay's signer: key 1 (named k1 in the document), its domain and clock. */
 function relaySigner(overrides: Partial<Parameters<typeof createAppSigner>[0]> = {}) {
   return createAppSigner({
     domain: RELAY.DOMAIN,
@@ -34,6 +34,8 @@ function relaySigner(overrides: Partial<Parameters<typeof createAppSigner>[0]> =
 }
 
 const relayDomains = { [RELAY.DOMAIN]: [{ jwk: relayKey(1, "k1").publicJwk, validFrom: 0 }] };
+/** The Relay tests' `kid(seed)`: the key's RFC 7638 thumbprint. */
+const relayKid = (seed: number) => jwkThumbprint(relayKey(seed).publicJwk);
 
 describe("the Relay's checks, with its test vectors", () => {
   it("accepts what the helper signs: claims as the Relay's good_jwt", async () => {
@@ -51,7 +53,8 @@ describe("the Relay's checks, with its test vectors", () => {
     });
     expect(claims.sub).toBe(hashPlaintext(RELAY.PAYLOAD));
     const header = JSON.parse(Buffer.from(appSignature.split(".")[0], "base64url").toString());
-    expect(header).toEqual({ alg: "ES384", typ: "JWT", kid: "k1" });
+    // the key's thumbprint, not its name in the document
+    expect(header).toEqual({ alg: "ES384", typ: "JWT", kid: relayKid(1) });
     expect(
       verifyAppSignature(appSignature, {
         domains: relayDomains,
@@ -60,13 +63,13 @@ describe("the Relay's checks, with its test vectors", () => {
         origin: `https://${RELAY.DOMAIN}`,
         nowS: RELAY.NOW,
       }),
-    ).toEqual({ valid: true, claims, kid: "k1" });
+    ).toEqual({ valid: true, claims, kid: relayKid(1) });
   });
 
   it("verifies a JWT made the way the Relay's tests make one (RFC 6979, serde_json)", () => {
     const jwt = relayStyleJwt(
       1,
-      { alg: "ES384", kid: "k1" },
+      { alg: "ES384", kid: relayKid(1) },
       {
         iss: RELAY.DOMAIN,
         sub: hashPlaintext(RELAY.PAYLOAD),
@@ -81,10 +84,10 @@ describe("the Relay's checks, with its test vectors", () => {
       nowS: RELAY.NOW,
     };
     expect(verifyAppSignature(jwt, opts).valid).toBe(true);
-    // signed by key 2: bad_signature, as rejects_a_bad_signature
+    // signed by key 2 under key 1's thumbprint: bad_signature, as rejects_a_bad_signature
     const other = relayStyleJwt(
       2,
-      { alg: "ES384", kid: "k1" },
+      { alg: "ES384", kid: relayKid(1) },
       { iss: RELAY.DOMAIN, sub: hashPlaintext(RELAY.PAYLOAD), exp: RELAY.NOW + 300 },
     );
     expect(verifyAppSignature(other, { ...opts, cnx: undefined })).toEqual({
@@ -124,8 +127,9 @@ describe("the Relay's checks, with its test vectors", () => {
     expect(
       check(good, { domains: { "other.example.com": relayDomains[RELAY.DOMAIN] } }),
     ).toMatchObject({ reason: "domain_not_in_organization" });
+    // the published key is another one: its thumbprint isn't the header's kid
     expect(
-      check(good, { domains: { [RELAY.DOMAIN]: [{ jwk: relayKey(1, "k2").publicJwk }] } }),
+      check(good, { domains: { [RELAY.DOMAIN]: [{ jwk: relayKey(2, "k1").publicJwk }] } }),
     ).toMatchObject({ reason: "unknown_key" });
     expect(
       check(good, {
@@ -134,12 +138,41 @@ describe("the Relay's checks, with its test vectors", () => {
         },
       }),
     ).toMatchObject({ reason: "key_not_yet_valid" });
+    // the helper signs with key 2 under its own thumbprint: no published key has it
     expect(check(await sign({ key: relayKey(2, "k1").privateJwk }))).toMatchObject({
-      reason: "bad_signature",
+      reason: "unknown_key",
     });
-    // no kid: every key of the domain is tried
-    const noKid = await sign({ key: relayKey(1).privateJwk });
-    expect(check(noKid).valid).toBe(true);
+    // a JWT under key 1's thumbprint signed by key 2: only key 1 is tried
+    const byKey2 = relayStyleJwt(2, { alg: "ES384", kid: relayKid(1) }, claimsOf(good));
+    expect(check(byKey2)).toMatchObject({ reason: "bad_signature" });
+  });
+
+  it("accepts only the thumbprint of a published key as kid, as accepts_only_a_thumbprint_kid", () => {
+    const claims = {
+      iss: RELAY.DOMAIN,
+      sub: hashPlaintext(RELAY.PAYLOAD),
+      exp: RELAY.NOW + 300,
+      cnx: RELAY.CONNECTION,
+    };
+    const check = (header: object, seed = 1) =>
+      verifyAppSignature(relayStyleJwt(seed, header, claims), {
+        domains: relayDomains,
+        requestJson: RELAY.PAYLOAD,
+        cnx: RELAY.CONNECTION,
+        nowS: RELAY.NOW,
+      });
+    // the published key's thumbprint
+    expect(check({ alg: "ES384", kid: relayKid(1) })).toMatchObject({ valid: true });
+    // no kid, though the key is published
+    expect(check({ alg: "ES384" })).toEqual({ valid: false, reason: "missing_kid" });
+    // the key's own name in the document, or any other name
+    expect(check({ alg: "ES384", kid: "k1" })).toEqual({ valid: false, reason: "unknown_key" });
+    expect(check({ alg: "ES384", kid: "nope" })).toEqual({ valid: false, reason: "unknown_key" });
+    // the thumbprint of a key the domain doesn't publish, signed by it
+    expect(check({ alg: "ES384", kid: relayKid(9) }, 9)).toEqual({
+      valid: false,
+      reason: "unknown_key",
+    });
   });
 
   it("refuses ES256 and P-256 keys: ES384 only", async () => {
@@ -168,7 +201,7 @@ describe("the Relay's checks, with its test vectors", () => {
       verifyAppSignature(mislabeled, { ...opts, domains: { [RELAY.DOMAIN]: [p256Jwk] } }),
     ).toEqual({ valid: false, reason: "malformed" });
     // a P-384 key published with another alg verifies nothing
-    const good = relayStyleJwt(1, { alg: "ES384", kid: "k1" }, claims);
+    const good = relayStyleJwt(1, { alg: "ES384", kid: relayKid(1) }, claims);
     const es256Labeled = { ...relayKey(1, "k1").publicJwk, alg: "ES256" } as any;
     expect(
       verifyAppSignature(good, { ...opts, domains: { [RELAY.DOMAIN]: [es256Labeled] } }),
@@ -218,7 +251,6 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
     const signer = createAppSigner({
       domain: "app.example.com",
       key: privateKey,
-      kid: "app-1",
       policy: signAll,
     });
     const { appSignature } = await signer.sign({ requestJson, user, cnx: "42" });
@@ -257,8 +289,11 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
     };
     const verified = verifyStatement(statement, claims!.iss!, ctx);
     if ("invalid" in verified) throw new Error(verified.invalid);
-    // signed under the app's own kid "app-1": every listed key is tried
+    // signed under the key's thumbprint, which the statement lists it by
     expect(isSignedByStatementKey(appSignature, verified.statement)).toBe(true);
+    // the same key under the app's own kid "app-1" isn't accepted
+    const ownKid = jws(privateKey, { alg: "ES384", kid: "app-1" }, claims!);
+    expect(isSignedByStatementKey(ownKid, verified.statement)).toBe(false);
     // the statement rejects a listed key whose kid isn't its thumbprint
     const mislabeled = jws(
       stmtKey,
@@ -273,12 +308,14 @@ describe("the wallet SDK's checks (@walletconnect/utils)", () => {
     const other = await createAppSigner({
       domain: "app.example.com",
       key: generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey,
-      kid: "app-1",
       policy: signAll,
     }).sign({ requestJson, user });
     expect(isSignedByStatementKey(other.appSignature, verified.statement)).toBe(false);
   });
 });
+
+const claimsOf = (jwt: string) =>
+  JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString()) as object;
 
 function jws(
   key: ReturnType<typeof createPrivateKey>,

@@ -51,7 +51,7 @@ npx wc-app-signature keygen --kid 2026-12 --out ./keys
 # public key: keys/2026-12.public.jwk.json
 ```
 
-Or in code: `generateAppSignatureKey({ kid: "2026-12" })`. Put the private JWK in your secret manager and give it only to the signing backend, never to a frontend. Use one key per environment, and give each key a `kid` you can recognise later.
+Or in code: `generateAppSignatureKey({ kid: "2026-12" })`. Put the private JWK in your secret manager and give it only to the signing backend, never to a frontend. Use one key per environment, and give each key a `kid` you can recognise later. That `kid` only names the key in your document: every App Signature's header `kid` is the key's RFC 7638 thumbprint (`jwkThumbprint(publicJwk)`), which the signer sets itself, and wallets and the Relay refuse any other.
 
 To keep the key in a KMS instead (AWS KMS `ECC_NIST_P384`, Google Cloud KMS `EC_SIGN_P384_SHA384`, Azure Key Vault `P-384`), create it there and export its public key as a JWK (`publicJwkOf(createPublicKey(pem))`).
 
@@ -105,7 +105,7 @@ import {
 
 const signer = createAppSigner<{ userId: string }>({
   domain: "app.example.com",
-  key: JSON.parse(process.env.APP_SIGNATURE_PRIVATE_JWK!), // its kid goes in the header
+  key: JSON.parse(process.env.APP_SIGNATURE_PRIVATE_JWK!), // the header kid is its thumbprint
   policy: basicPolicy({
     chains: ["eip155:1", "eip155:8453"],
     methods: {
@@ -148,7 +148,6 @@ What the signer checks before your policy runs:
 Options:
 
 - **`lifetimeSeconds`:** default 120, at most 540.
-- **`kid`:** overrides the JWK's `kid`.
 - **`maxRequestBytes`.**
 - **`now`:** for tests.
 
@@ -164,7 +163,7 @@ const signer = createAppSigner({
       (await kms.send(new SignCommand({
         KeyId: KEY_ARN, Message: input, MessageType: "RAW", SigningAlgorithm: "ECDSA_SHA_384",
       }))).Signature!,
-    publicJwk: { ...PUBLIC_JWK, kid: "2026-12" }, // each signature is checked against it
+    publicJwk: PUBLIC_JWK, // required: the header kid is its thumbprint, and each signature is checked against it
   },
   policy,
 });
@@ -276,7 +275,7 @@ Rotate without downtime by overlapping the keys:
 
 1. **Add** the new key next to the old one: `wc-app-signature document … old.public.jwk.json new.public.jwk.json --out wc-domain-verify.json`. Publish the file and its new TXT value, then click **Refresh**. The new key starts its 24-hour hold, and the old one keeps working.
 2. **Wait** for the hold to end. The Dashboard shows the key as active. Keep both the file and the TXT record in place the whole time: a read that doesn't list the new key cancels its hold.
-3. **Switch** the backend to the new private key and its `kid`.
+3. **Switch** the backend to the new private key (its signatures carry its own thumbprint as `kid`).
 4. **Remove** the old key: publish the document without it, publish the new TXT value, and click **Refresh** right away. Your own refresh drops the key at once.
    - Don't leave this to the scheduled re-check. A re-check that finds an active key missing assumes a hijack and **blocks the domain** (reason `doubt`) instead of dropping the key.
 5. Delete the old private key.
@@ -318,7 +317,8 @@ You get these on `POST /v3/...` as `403 { "error": …, "reason"? }`, on Sign v2
 | `sub_mismatch` | `sub` isn't the hash of the message. Hash `requestJson` exactly as received, never a re-serialised object |
 | `connection_mismatch` | `cnx` is missing, or names another connection. Copy the SDK's `cnx` verbatim |
 | `domain_not_in_organization` | `iss` isn't a verified domain of the project's organisation. Is the domain verified, and is the project in that organisation? |
-| `unknown_key` | No published key has the header's `kid`, or the domain has no key. Check `kid` against the document |
+| `missing_kid` | The header has no `kid`. It must be the signing key's RFC 7638 thumbprint |
+| `unknown_key` | The header's `kid` isn't the RFC 7638 thumbprint of a published key (the key's name in the document doesn't count), or the domain has no key. Sign with the helper, or set `kid` to `jwkThumbprint(publicJwk)` |
 | `key_not_yet_valid` | The key is still in its 24-hour hold |
 | `bad_signature` | No matching key verifies it: the wrong private key, or a KMS returning the wrong format |
 
@@ -378,8 +378,8 @@ These are `AppSignatureRefusedError` codes:
 | `publicJwkOf(key, kid?)`, `toPrivateKey(key)`, `jwkThumbprint(jwk)`, `isP384PublicJwk(jwk)` | Key helpers |
 | `wellKnownDocument({ allowedOrganizations, allowedProjects?, keys })` | The document's exact text |
 | `txtRecordValue(document)`, `txtRecordName(domain)`, `wellKnownUrl(domain)` | Where to publish what |
-| `verifyAppSignature(jwt, { domains, requestJson?, cnx?, origin?, nowS? })` | The Relay's checks: `{ valid: true, claims, kid? }` or `{ valid: false, reason }` |
-| `signJwt(claims, signer, kid?)`, `keySigner(keyObject)`, `derToJose(der)` | Lower level |
+| `verifyAppSignature(jwt, { domains, requestJson?, cnx?, origin?, nowS? })` | The Relay's checks: `{ valid: true, claims, kid }` or `{ valid: false, reason }` |
+| `signJwt(claims, signer, kid)` (`kid`: the key's thumbprint), `keySigner(keyObject)`, `derToJose(der)` | Lower level |
 | `hashPlaintext(text)` | `sub` |
 
 CLI: `wc-app-signature keygen | document | txt | verify`. Run `wc-app-signature help` for the details.

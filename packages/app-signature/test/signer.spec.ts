@@ -7,6 +7,7 @@ import {
   derToJose,
   generateAppSignatureKey,
   handleSignRequest,
+  jwkThumbprint,
   MAX_SIGNER_LIFETIME_S,
   verifyAppSignature,
   type Policy,
@@ -36,11 +37,14 @@ async function refusal(p: Promise<unknown>) {
 }
 
 describe("createAppSigner", () => {
-  it("signs iss, sub, exp and cnx, with the JWK's kid", async () => {
+  it("signs iss, sub, exp and cnx, with the key's thumbprint as kid, not the JWK's", async () => {
     const requestJson = sessionRequest("personal_sign", ["0x68", "0xabc"]);
     const s = signer(() => true, { now: () => 1000 });
-    expect(s.kid).toBe("k1");
+    expect(s.kid).toBe(jwkThumbprint(key.publicJwk));
+    expect(s.kid).not.toBe("k1");
     const { appSignature, claims } = await s.sign({ requestJson, cnx: "7", user });
+    const header = JSON.parse(Buffer.from(appSignature.split(".")[0], "base64url").toString());
+    expect(header).toEqual({ alg: "ES384", typ: "JWT", kid: jwkThumbprint(key.publicJwk) });
     expect(claims).toMatchObject({ iss: DOMAIN, exp: 1120, cnx: "7" });
     expect(
       verifyAppSignature(appSignature, {
@@ -207,7 +211,7 @@ describe("createAppSigner", () => {
         },
         policy: () => true,
       });
-      expect(kms.kid).toBe("kms-1");
+      expect(kms.kid).toBe(jwkThumbprint(publicJwk));
       const { appSignature } = await kms.sign({ requestJson, user });
       expect(
         verifyAppSignature(appSignature, { domains: { [DOMAIN]: [publicJwk] }, requestJson }).valid,
@@ -237,6 +241,10 @@ describe("createAppSigner", () => {
     const ed = generateKeyPairSync("ed25519").privateKey;
     expect(() => createAppSigner({ ...opts, key: ed })).toThrow(/P-384/);
     expect(() => createAppSigner({ ...opts, policy: undefined as any })).toThrow(/policy/);
+    // a KMS callback without its public JWK: no thumbprint for the header kid
+    expect(() =>
+      createAppSigner({ ...opts, key: { sign: async () => new Uint8Array(96) } as any }),
+    ).toThrow(/publicJwk is required/);
   });
 });
 

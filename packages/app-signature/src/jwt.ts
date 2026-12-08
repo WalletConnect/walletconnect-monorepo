@@ -5,7 +5,7 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { b64u, fromB64u, hashPlaintext, isHostname, originHost } from "./encoding.js";
-import { type AppSignaturePublicJwk, isP384PublicJwk } from "./keys.js";
+import { type AppSignaturePublicJwk, isP384PublicJwk, jwkThumbprint } from "./keys.js";
 
 /** The Relay accepts `exp` at most this far ahead, in seconds. */
 export const MAX_LIFETIME_S = 10 * 60;
@@ -79,13 +79,17 @@ export const keySigner =
   (input) =>
     nodeSign("sha384", input, { key, dsaEncoding: "ieee-p1363" });
 
-/** Encodes and signs a compact JWS: `{ alg: "ES384", typ: "JWT", kid? }` over `claims`. */
+/**
+ * Encodes and signs a compact JWS: `{ alg: "ES384", typ: "JWT", kid }` over `claims`. `kid` must be
+ * the signing key's RFC 7638 thumbprint ({@link jwkThumbprint}): wallets and the Relay refuse any
+ * other.
+ */
 export async function signJwt(
   claims: AppSignatureClaims,
   signer: Es384Signer,
-  kid?: string,
+  kid: string,
 ): Promise<string> {
-  const header = { alg: ALG, typ: "JWT", ...(kid !== undefined && { kid }) };
+  const header = { alg: ALG, typ: "JWT", kid };
   const input = `${b64u(JSON.stringify(header))}.${b64u(JSON.stringify(claims))}`;
   const signature = joseSignature(await signer(Buffer.from(input, "ascii")));
   const jwt = `${input}.${b64u(signature)}`;
@@ -104,6 +108,7 @@ export type InvalidAppSignatureReason =
   | "sub_mismatch"
   | "connection_mismatch"
   | "domain_not_in_organization"
+  | "missing_kid"
   | "unknown_key"
   | "key_not_yet_valid"
   | "bad_signature";
@@ -111,7 +116,10 @@ export type InvalidAppSignatureReason =
 /** A published key, with when it passed its 24 h hold (unix seconds), when known. */
 export interface VerificationKey {
   jwk: AppSignaturePublicJwk;
-  /** The key's id; defaults to the JWK's `kid`. */
+  /**
+   * The key's name in the domain's document; defaults to the JWK's `kid`. Not what the header's
+   * `kid` must name: that is the key's RFC 7638 thumbprint.
+   */
   kid?: string;
   /** Unix seconds; the Relay ignores a key before it. Default: valid now. */
   validFrom?: number;
@@ -131,7 +139,7 @@ export interface VerifyAppSignatureOptions {
 }
 
 export type VerifyAppSignatureResult =
-  | { valid: true; claims: AppSignatureClaims; kid?: string }
+  | { valid: true; claims: AppSignatureClaims; kid: string }
   | { valid: false; reason: InvalidAppSignatureReason };
 
 /**
@@ -193,10 +201,12 @@ export function verifyAppSignature(
     ? options.domains[claims.iss]
     : undefined;
   if (!domainKeys) return fail("domain_not_in_organization");
+  // Only the key whose thumbprint is `kid`: no `kid`, or one naming no key by thumbprint (the
+  // key's own name in the document included), is refused, and no other key is tried.
+  if (header.kid === undefined) return fail("missing_kid");
   const keys = domainKeys
     .map((k): VerificationKey => ("jwk" in k ? k : { jwk: k }))
-    .map((k) => ({ ...k, kid: k.kid ?? k.jwk.kid }))
-    .filter((k) => header.kid === undefined || k.kid === header.kid);
+    .filter((k) => isP384PublicJwk(k.jwk) && jwkThumbprint(k.jwk) === header.kid);
   if (keys.length === 0) return fail("unknown_key");
   const active = keys.filter((k) => (k.validFrom ?? -Infinity) <= now);
   if (active.length === 0) return fail("key_not_yet_valid");
@@ -211,5 +221,5 @@ export function verifyAppSignature(
   if (!by) return fail("bad_signature");
   const out: AppSignatureClaims = { iss: claims.iss, sub: claims.sub, exp: claims.exp };
   if (typeof claims.cnx === "string") out.cnx = claims.cnx;
-  return { valid: true, claims: out, ...(by.kid !== undefined && { kid: by.kid }) };
+  return { valid: true, claims: out, kid: header.kid };
 }
