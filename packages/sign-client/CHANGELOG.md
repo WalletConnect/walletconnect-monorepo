@@ -1,5 +1,16 @@
 # @walletconnect/sign-client
 
+## 2.26.2
+
+### Patch Changes
+
+- [#7416](https://github.com/WalletConnect/walletconnect-monorepo/pull/7416) [`14d9bff`](https://github.com/WalletConnect/walletconnect-monorepo/commit/14d9bff2a127d859eedfd5efc5fbc0ca2d9293b6) Thanks [@ganchoradkov](https://github.com/ganchoradkov)! - Fixed a `session_request` that was never emitted when it arrived while the previous, already answered request was still being deleted from a slow storage.
+
+- Updated dependencies []:
+  - @walletconnect/utils@2.26.2
+  - @walletconnect/core@2.26.2
+  - @walletconnect/types@2.26.2
+
 ## 2.26.1
 
 ### Patch Changes
