@@ -60,3 +60,42 @@ export function createWasmProvider(_config: PayProviderConfig): PayProvider {
 
 // Export for testing
 export { WasmBackend };
+
+/*
+ * Compile-time check that this stub keeps the same API as `./wasm.ts`.
+ * The published types come from `./wasm.ts`, so any drift here would make the
+ * React Native build disagree with its own type declarations. These are
+ * type-only references (erased at build time), so the WASM glue is not bundled.
+ */
+type WasmApi = typeof import("./wasm.js");
+type StubApi = typeof import("./wasm.native.js");
+type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type Assert<T extends true> = T;
+// Public members only: private fields make class types nominal.
+type PublicShape<T> = { [K in keyof T]: T[K] };
+type FunctionExports = Exclude<keyof WasmApi, "WasmBackend">;
+
+type SameExportNames = Assert<Exact<keyof WasmApi, keyof StubApi>>;
+type SameFunctionSignatures = Assert<
+  Exact<Pick<WasmApi, FunctionExports>, Pick<StubApi, FunctionExports>>
+>;
+type SameBackendConstructor = Assert<
+  Exact<
+    ConstructorParameters<WasmApi["WasmBackend"]>,
+    ConstructorParameters<StubApi["WasmBackend"]>
+  >
+>;
+type SameBackendPublicShape = Assert<
+  Exact<
+    PublicShape<InstanceType<WasmApi["WasmBackend"]>>,
+    PublicShape<InstanceType<StubApi["WasmBackend"]>>
+  >
+>;
+
+/** @internal Referenced only so the checks above are type-checked. */
+export type WasmStubApiCheck = [
+  SameExportNames,
+  SameFunctionSignatures,
+  SameBackendConstructor,
+  SameBackendPublicShape,
+];
