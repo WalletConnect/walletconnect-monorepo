@@ -466,12 +466,12 @@ export class Relayer extends IRelayer {
     messageEvent: RelayerTypes.MessageEvent,
     direction?: RelayerTypes.MessageDirection,
   ) {
-    const { topic, message, tag, transportType, attestation, appMetadata } = messageEvent;
+    const { topic, message, tag, transportType, attestation, relayAppMetadata } = messageEvent;
     await this.messages.set(topic, message, direction, {
       tag,
       transportType,
       attestation,
-      appMetadata,
+      relayAppMetadata,
     });
   }
 
@@ -510,7 +510,7 @@ export class Relayer extends IRelayer {
       // Verify v4: the Relay may add the app's metadata to the subscription data. It also sends
       // the envelope tag the sender published with, which the Sign client checks against the
       // decrypted method.
-      const { appMetadata, tag } = event.data as {
+      const { appMetadata: relayAppMetadata, tag } = event.data as {
         appMetadata?: Record<string, unknown>;
         tag?: unknown;
       };
@@ -520,7 +520,7 @@ export class Relayer extends IRelayer {
         publishedAt,
         transportType: TRANSPORT_TYPES.relay,
         attestation,
-        ...(appMetadata && { appMetadata }),
+        ...(relayAppMetadata && { relayAppMetadata }),
         ...(typeof tag === "number" && { tag }),
       };
       this.logger.debug(`Emitting Relayer Payload`);

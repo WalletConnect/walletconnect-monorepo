@@ -39,8 +39,8 @@ export declare namespace ProposalTypes {
     // these two fields are for the legacy attestation
     attestation?: string;
     encryptedId?: string;
-    /** Wallet side: the proposal's App Verification. */
-    verification?: Verify.AppVerification;
+    /** Wallet side: who the app is, from the proposal (Verify v4). */
+    appMetadata?: Verify.AppMetadata;
     /**
      * Wallet side: the proposal's App Signature `iss`, when it was signed. The session is pinned to
      * it from the start: see `SessionTypes.Struct.appDomain`.

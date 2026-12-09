@@ -3,7 +3,7 @@ import { IKeyValueStorage } from "@walletconnect/keyvaluestorage";
 import { ICore } from "./core.js";
 
 export declare namespace Verify {
-  /** The legacy (Verify v2/v3) attestation's result. Internal: wallets get `AppVerification`. */
+  /** The legacy (Verify v2/v3) attestation's result. Internal: wallets get `AppMetadata`. */
   export interface Context {
     verified: {
       origin: string;
@@ -19,7 +19,7 @@ export declare namespace Verify {
    * metadata. Show what's present. An unsigned request, or one on Sign v2, has no domain, name or
    * icon; on Sign v2, `isScam` comes from a legacy attestation.
    */
-  export interface AppVerification {
+  export interface AppMetadata {
     /**
      * The domain the Relay verified the app's signature for, e.g. "app.uniswap.org". Always the
      * ASCII form (punycode for an internationalised name, e.g. "app.xn--uniswp-7nf.org"), never

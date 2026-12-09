@@ -137,7 +137,7 @@ export declare namespace AuthTypes {
     requester: Participant;
     expiryTimestamp: number;
     authPayload: PayloadParams;
-    verification: Verify.AppVerification;
+    appMetadata: Verify.AppMetadata;
     /** The request's App Signature `iss`, when it was signed: its session is pinned to it. */
     appDomain?: string;
     transportType?: RelayerTypes.TransportType;
@@ -172,7 +172,7 @@ export declare namespace AuthTypes {
   }
 
   interface SessionAuthenticateRequest extends SessionAuthenticateRequestParams {
-    verification: Verify.AppVerification;
+    appMetadata: Verify.AppMetadata;
   }
 
   type AuthenticateResponseResult = {

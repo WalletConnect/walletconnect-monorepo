@@ -58,7 +58,7 @@ describe("SignClient over both protocols: v3 to v3", () => {
     expect(parseUri(uri!).topic).toBe(hashKey(parseUri(uri!).symKey));
     const proposed = next(wallet, "session_proposal");
     const pairing = await wallet.pair({ uri: uri! });
-    const { id, params, verification } = await proposed;
+    const { id, params, appMetadata } = await proposed;
     // wallets never see the app's own name, url or icons
     expect(params.proposer.metadata).toEqual({ description: "dapp" });
     expect(params.optionalNamespaces.eip155.methods).toEqual(["personal_sign"]);
@@ -66,7 +66,7 @@ describe("SignClient over both protocols: v3 to v3", () => {
       eip155: { walletService: [{ url: "https://w", methods: ["x"] }] },
     });
     expect(params.pairingTopic).toBe(pairing.topic);
-    expect(verification).toEqual({ isVerified: false, isScam: false });
+    expect(appMetadata).toEqual({ isVerified: false, isScam: false });
 
     const { topic: walletTopic, acknowledged } = await wallet.approve({
       id,
@@ -92,7 +92,7 @@ describe("SignClient over both protocols: v3 to v3", () => {
       url: "",
       icons: [],
     });
-    expect(wallet.session.get(topic).verification).toEqual({ isVerified: false, isScam: false });
+    expect(wallet.session.get(topic).appMetadata).toEqual({ isVerified: false, isScam: false });
   });
 
   it("round-trips a request with v2's session_request and respond", async () => {
@@ -310,7 +310,7 @@ describe("SignClient over both protocols: the v2 fallback", () => {
     await acknowledged();
     // a v2 session hides the app's own identity too
     expect(wallet.session.get(session.topic).peer.metadata.name).toBe("");
-    expect(wallet.session.get(session.topic).verification).toEqual({
+    expect(wallet.session.get(session.topic).appMetadata).toEqual({
       isVerified: false,
       isScam: false,
     });

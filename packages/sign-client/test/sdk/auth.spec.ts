@@ -54,8 +54,8 @@ describe.concurrent("Authenticated Sessions", () => {
       Promise.race<void>([
         new Promise((resolve) => {
           wallet.on("session_authenticate", async (payload) => {
-            const verification = payload.verification;
-            expect(verification).to.deep.eq({ isVerified: false, isScam: false });
+            const appMetadata = payload.appMetadata;
+            expect(appMetadata).to.deep.eq({ isVerified: false, isScam: false });
 
             // validate that the dapp has both `session_authenticate` & `session_proposal` stored
             // and expirer configured
@@ -307,8 +307,8 @@ describe.concurrent("Authenticated Sessions", () => {
     const result = await Promise.all([
       new Promise<void>((resolve) => {
         wallet.on("session_authenticate", async (payload) => {
-          const verification = payload.verification;
-          expect(verification).to.deep.eq({ isVerified: false, isScam: false });
+          const appMetadata = payload.appMetadata;
+          expect(appMetadata).to.deep.eq({ isVerified: false, isScam: false });
 
           // validate that the dapp has both `session_authenticate` & `session_proposal` stored
           // and expirer configured

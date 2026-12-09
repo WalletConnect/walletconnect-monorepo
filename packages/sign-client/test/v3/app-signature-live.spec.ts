@@ -108,7 +108,7 @@ describe.skipIf(!jwk)("Verify v4 App Signatures, live", () => {
     const proposed = next(wallet, "session_proposal");
     await wallet.pair({ uri: uri! });
     const proposal = await proposed;
-    expect(proposal.verification?.domain).toBe(domain);
+    expect(proposal.appMetadata?.domain).toBe(domain);
     const { acknowledged } = await wallet.approve({
       id: proposal.id,
       namespaces: { eip155: { ...namespaces.eip155, accounts: [ACCOUNT] } },
@@ -116,8 +116,8 @@ describe.skipIf(!jwk)("Verify v4 App Signatures, live", () => {
     topic = (await approval()).topic;
     await acknowledged();
 
-    wallet.once("session_request", ({ id, topic, verification }) => {
-      expect(verification?.domain).toBe(domain);
+    wallet.once("session_request", ({ id, topic, appMetadata }) => {
+      expect(appMetadata?.domain).toBe(domain);
       void wallet.respond({ topic, response: { id, jsonrpc: "2.0", result: "0xsigned" } });
     });
     const result = await app.request({

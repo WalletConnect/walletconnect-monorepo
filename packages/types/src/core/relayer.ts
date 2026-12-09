@@ -63,8 +63,11 @@ export declare namespace RelayerTypes {
     publishedAt: number;
     transportType?: TransportType;
     attestation?: string;
-    /** Verify v4: the Relay's view of the sending app, with its `appSignature`, if any. */
-    appMetadata?: Record<string, unknown>;
+    /**
+     * Verify v4: the Relay's view of the sending app, with its `appSignature`, if any. The Relay
+     * sends it as the subscription data's `appMetadata`.
+     */
+    relayAppMetadata?: Record<string, unknown>;
     /**
      * The envelope tag the sender published with, as the Relay delivers it in the subscription
      * data. Only relay-delivered messages have one: link mode messages don't.
