@@ -9,11 +9,13 @@
   "main": "dist/index.cjs",
   "module": "dist/index.js",
   "unpkg": "dist/index.umd.js",
+  "react-native": "dist/index.native.cjs",
   "types": "dist/types/index.d.ts",
   "type": "module",
   "exports": {
     ".": {
       "types": "./dist/types/index.d.ts",
+      "react-native": "./dist/index.native.cjs",
       "module": "./dist/index.js",
       "default": "./dist/index.cjs"
     }
