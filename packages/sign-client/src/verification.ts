@@ -216,15 +216,18 @@ export function withoutIdentity(
   return { ...peerMetadata(metadata), name: "", url: "", icons: [] };
 }
 
-/** An app's metadata as a wallet sees it: description, redirect and verifyUrl only. */
+/**
+ * An app's metadata as a wallet sees it: description and redirect only. `verifyUrl` (the legacy
+ * Verify v2/v3 attestation server) is read by the SDK from the raw proposal and never handed to
+ * wallets.
+ */
 export function peerMetadata(
   metadata: SignClientTypes.PeerMetadata | undefined,
 ): SignClientTypes.PeerMetadata {
-  const { description, redirect, verifyUrl } = metadata ?? {};
+  const { description, redirect } = metadata ?? {};
   return {
     description: description ?? "",
     ...(redirect && { redirect }),
-    ...(verifyUrl && { verifyUrl }),
   };
 }
 

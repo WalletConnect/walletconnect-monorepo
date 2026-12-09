@@ -704,6 +704,12 @@ describe("Verify v4 on Sign v2: a session stays signed", () => {
 });
 
 describe("Verify v4: what a wallet sees of an app", () => {
+  it("never the app's verifyUrl", () => {
+    const withVerifyUrl = { ...metadata, verifyUrl: "https://verify.walletconnect.org" };
+    expect(peerMetadata(withVerifyUrl)).not.toHaveProperty("verifyUrl");
+    expect(withoutIdentity(withVerifyUrl)).not.toHaveProperty("verifyUrl");
+  });
+
   it("never the app's own name, url or icons", () => {
     expect(peerMetadata(metadata)).toEqual({
       description: "An app",

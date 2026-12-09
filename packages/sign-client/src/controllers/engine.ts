@@ -2689,7 +2689,9 @@ export class Engine extends IEngine {
         plaintext,
         legacyPlaintext: JSON.stringify(formatJsonRpcRequest("wc_sessionRequest", params, id)),
         encryptedId,
-        verifyUrl: session.peer.metadata.verifyUrl,
+        // The session keeps no verifyUrl (wallets never see it); the default Verify server
+        // serves the same legacy attestations.
+        verifyUrl: undefined,
         transportType,
         appMetadata,
       });

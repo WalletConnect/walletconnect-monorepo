@@ -69,17 +69,16 @@ export declare namespace SessionTypes {
     peer: {
       publicKey: string;
       /**
-       * App side: the wallet's metadata. Wallet side: the app's `description`, `redirect` and
-       * `verifyUrl` only; its `name`, `url` and `icons` are empty. Wallets must use
-       * `verification`.
+       * App side: the wallet's metadata. Wallet side: the app's `description` and `redirect`
+       * only; its `name`, `url` and `icons` are empty. Wallets must use `verification`.
        */
       metadata: PeerMetadata;
     };
     authentication?: AuthTypes.Cacao[];
     /**
      * Wallet side: who the app is, from the proposal's App Verification. On the wallet side,
-     * `peer.metadata` keeps only `description`, `redirect` and `verifyUrl`: its `name`, `url` and
-     * `icons` are empty.
+     * `peer.metadata` keeps only `description` and `redirect`: its `name`, `url` and `icons` are
+     * empty.
      */
     verification?: Verify.AppVerification;
     /**

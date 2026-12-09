@@ -34,7 +34,7 @@ export declare namespace SignClientTypes {
    * What a wallet sees of an app's metadata: no self-asserted identity (`name`, `url`, `icons`).
    * Who the app is comes from `Verify.AppVerification` only.
    */
-  type PeerMetadata = Pick<Metadata, "description" | "redirect" | "verifyUrl">;
+  type PeerMetadata = Pick<Metadata, "description" | "redirect">;
 
   interface BaseEventArgs<T = unknown> {
     id: number;
