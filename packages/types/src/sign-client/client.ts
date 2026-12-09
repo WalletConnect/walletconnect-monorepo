@@ -32,7 +32,7 @@ export declare namespace SignClientTypes {
 
   /**
    * What a wallet sees of an app's metadata: no self-asserted identity (`name`, `url`, `icons`).
-   * Who the app is comes from `Verify.AppVerification` only.
+   * Who the app is comes from `Verify.AppMetadata` only.
    */
   type PeerMetadata = Pick<Metadata, "description" | "redirect">;
 
@@ -43,7 +43,7 @@ export declare namespace SignClientTypes {
   }
   interface EventArguments {
     session_proposal: {
-      verification: Verify.AppVerification;
+      appMetadata: Verify.AppMetadata;
     } & Omit<BaseEventArgs<ProposalTypes.WalletStruct>, "topic">;
     session_update: BaseEventArgs<{ namespaces: SessionTypes.Namespaces }>;
     session_extend: Omit<BaseEventArgs, "params">;
@@ -51,7 +51,7 @@ export declare namespace SignClientTypes {
     session_delete: Omit<BaseEventArgs, "params">;
     session_expire: { topic: string };
     session_request: {
-      verification: Verify.AppVerification;
+      appMetadata: Verify.AppMetadata;
     } & BaseEventArgs<{
       request: { method: string; params: any; expiryTimestamp?: number };
       chainId: string;
@@ -67,7 +67,7 @@ export declare namespace SignClientTypes {
       chainId: string;
     }>;
     session_authenticate: {
-      verification: Verify.AppVerification;
+      appMetadata: Verify.AppMetadata;
       transportType?: RelayerTypes.TransportType;
     } & BaseEventArgs<AuthTypes.AuthRequestEventArgs>;
     proposal_expire: { id: number };

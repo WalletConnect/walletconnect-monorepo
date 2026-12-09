@@ -202,12 +202,12 @@ describe("Messages", () => {
       await tracker.set(topic, "linked", MESSAGE_DIRECTION.inbound, {
         transportType: "link_mode",
       });
-      const appMetadata = { appSignature: "a.b.c", statement: "s.t.u" };
+      const relayAppMetadata = { appSignature: "a.b.c", statement: "s.t.u" };
       await tracker.set(topic, "signed", MESSAGE_DIRECTION.inbound, {
         tag: 1108,
         transportType: "relay",
         attestation: "att",
-        appMetadata,
+        relayAppMetadata,
         // undefined fields aren't kept
         ...({ other: undefined } as object),
       });
@@ -229,7 +229,7 @@ describe("Messages", () => {
         tag: 1108,
         transportType: "relay",
         attestation: "att",
-        appMetadata,
+        relayAppMetadata,
       });
 
       await restarted.ack(topic, "relayed");

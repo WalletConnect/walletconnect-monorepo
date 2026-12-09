@@ -86,8 +86,8 @@ describe("Authenticated Sessions", () => {
       new Promise<void>((resolve, reject) => {
         wallet.once("session_proposal", async (payload) => {
           console.log("session_proposal", JSON.stringify(payload, null, 2));
-          const verification = payload.verification;
-          expect(verification).to.deep.eq({ isVerified: false, isScam: false });
+          const appMetadata = payload.appMetadata;
+          expect(appMetadata).to.deep.eq({ isVerified: false, isScam: false });
 
           if (!payload.params.requests?.authentication) {
             reject(new Error("authentication is required"));
@@ -242,8 +242,8 @@ describe("Authenticated Sessions", () => {
       new Promise<void>((resolve, reject) => {
         wallet.once("session_proposal", async (payload) => {
           console.log("session_proposal", JSON.stringify(payload, null, 2));
-          const verification = payload.verification;
-          expect(verification).to.deep.eq({ isVerified: false, isScam: false });
+          const appMetadata = payload.appMetadata;
+          expect(appMetadata).to.deep.eq({ isVerified: false, isScam: false });
 
           if (!payload.params.requests?.authentication) {
             reject(new Error("authentication is required"));

@@ -56,7 +56,7 @@ export declare namespace EngineTypes {
     attestation?: string;
     encryptedId?: string;
     /** Verify v4: the Relay's view of the sending app, with its `appSignature`, if any. */
-    appMetadata?: Record<string, unknown>;
+    relayAppMetadata?: Record<string, unknown>;
     /** The encrypted envelope as received, base64. */
     message?: string;
     /** The decrypted envelope: the exact JSON-RPC bytes the sender encrypted. */
@@ -351,7 +351,7 @@ export interface EnginePrivate {
     attestation?: string;
     encryptedId?: string;
     /** Verify v4: the Relay's view of the sending app, with its `appSignature`, if any. */
-    appMetadata?: Record<string, unknown>;
+    relayAppMetadata?: Record<string, unknown>;
     /** The encrypted envelope as received, base64. */
     message?: string;
     /** The decrypted envelope: the exact JSON-RPC bytes the sender encrypted. */
@@ -416,7 +416,7 @@ export interface EnginePrivate {
     attestation?: string;
     encryptedId?: string;
     /** Verify v4: the Relay's view of the sending app, with its `appSignature`, if any. */
-    appMetadata?: Record<string, unknown>;
+    relayAppMetadata?: Record<string, unknown>;
     /** The encrypted envelope as received, base64. */
     message?: string;
     /** The decrypted envelope: the exact JSON-RPC bytes the sender encrypted. */
@@ -440,7 +440,7 @@ export interface EnginePrivate {
     attestation?: string;
     encryptedId?: string;
     /** Verify v4: the Relay's view of the sending app, with its `appSignature`, if any. */
-    appMetadata?: Record<string, unknown>;
+    relayAppMetadata?: Record<string, unknown>;
     /** The encrypted envelope as received, base64. */
     message?: string;
     /** The decrypted envelope: the exact JSON-RPC bytes the sender encrypted. */

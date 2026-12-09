@@ -15,17 +15,17 @@ export declare namespace SessionTypes {
    */
   interface PeerMetadata extends SignClientTypes.Metadata {
     /**
-     * @deprecated For wallets: always empty. Wallets must use the session's `verification`, never
+     * @deprecated For wallets: always empty. Wallets must use the session's `appMetadata`, never
      * the app's own name. Apps still get the wallet's name here.
      */
     name: string;
     /**
-     * @deprecated For wallets: always empty. Wallets must use `verification.domain`. Apps still
+     * @deprecated For wallets: always empty. Wallets must use `appMetadata.domain`. Apps still
      * get the wallet's URL here.
      */
     url: string;
     /**
-     * @deprecated For wallets: always empty. Wallets must use `verification.icon`. Apps still get
+     * @deprecated For wallets: always empty. Wallets must use `appMetadata.icon`. Apps still get
      * the wallet's icons here.
      */
     icons: string[];
@@ -70,17 +70,17 @@ export declare namespace SessionTypes {
       publicKey: string;
       /**
        * App side: the wallet's metadata. Wallet side: the app's `description` and `redirect`
-       * only; its `name`, `url` and `icons` are empty. Wallets must use `verification`.
+       * only; its `name`, `url` and `icons` are empty. Wallets must use `appMetadata`.
        */
       metadata: PeerMetadata;
     };
     authentication?: AuthTypes.Cacao[];
     /**
-     * Wallet side: who the app is, from the proposal's App Verification. On the wallet side,
+     * Wallet side: who the app is, from the proposal's `appMetadata`. On the wallet side,
      * `peer.metadata` keeps only `description` and `redirect`: its `name`, `url` and `icons` are
      * empty.
      */
-    verification?: Verify.AppVerification;
+    appMetadata?: Verify.AppMetadata;
     /**
      * Wallet side, Verify v4: the domain this session is pinned to, the first that signed on it
      * (the proposal's or authenticate request's App Signature `iss`, else the first accepted signed

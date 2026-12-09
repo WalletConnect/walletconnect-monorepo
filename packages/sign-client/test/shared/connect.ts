@@ -219,7 +219,7 @@ export async function testConnectMethod(clients: Clients, params?: TestConnectPa
   // metadata
   expect(withoutIdentity(sessionA.self.metadata)).to.eql(sessionB.peer.metadata);
   expect(sessionB.self.metadata).to.eql(sessionA.peer.metadata);
-  expect(sessionB.verification).to.eql({ isVerified: false, isScam: false });
+  expect(sessionB.appMetadata).to.eql({ isVerified: false, isScam: false });
 
   if (!pairingA) throw new Error("expect pairing A to be defined");
   if (!pairingB) throw new Error("expect pairing B to be defined");

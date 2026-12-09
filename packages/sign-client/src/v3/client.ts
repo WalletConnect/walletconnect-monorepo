@@ -42,8 +42,8 @@ interface V3Session {
   walletMetadata?: SignClientTypes.Metadata;
   /** Wallet side: the app's, without its self-asserted identity. */
   dappMetadata?: SignClientTypes.PeerMetadata;
-  /** Wallet side: the proposal's App Verification. */
-  verification?: Verify.AppVerification;
+  /** Wallet side: who the app is, from the proposal. */
+  appMetadata?: Verify.AppMetadata;
   expiry: number;
 }
 interface V3Proposal {
@@ -57,7 +57,7 @@ interface V3Proposal {
   };
   metadata: SignClientTypes.PeerMetadata;
   expiresAt: number;
-  verification: Verify.AppVerification;
+  appMetadata: Verify.AppMetadata;
 }
 type V3Event = { type: string } & Record<string, any>;
 type Waiter = { resolve: (s: SessionTypes.Struct) => void; reject: (e: unknown) => void };
@@ -99,9 +99,9 @@ type Emit = <E extends SignClientTypes.Event>(
  * v3 has no counterpart for some v2 fields, so they are filled in:
  * - the pairing topic is the connection id, which is also the session topic;
  * - public keys are empty;
- * - `verification` comes from Verify v4: the app's signature, checked by the Relay and the SDK,
- *   and the Relay's `appMetadata`. Wallets never see the app's own name, url or icons: a wallet
- *   session's `peer.metadata` has them empty.
+ * - `appMetadata` comes from Verify v4: the app's signature, checked by the Relay and the SDK,
+ *   and the Relay's own `appMetadata` param. Wallets never see the app's own name, url or icons:
+ *   a wallet session's `peer.metadata` has them empty.
  * - a session doesn't keep the proposal's required and optional namespaces.
  */
 export class V3Client {
@@ -322,7 +322,7 @@ export class V3Client {
             ? withoutIdentity(s.dappMetadata)
             : (s.walletMetadata as SignClientTypes.Metadata),
       },
-      ...(s.role === "wallet" && { verification: s.verification ?? unverified() }),
+      ...(s.role === "wallet" && { appMetadata: s.appMetadata ?? unverified() }),
     };
     this.sessions.set(session.topic, session);
     return session;
@@ -358,7 +358,7 @@ export class V3Client {
         this.dispatch("session_proposal", {
           id: p.proposalId,
           params,
-          verification: p.verification ?? unverified(),
+          appMetadata: p.appMetadata ?? unverified(),
         });
         break;
       }
@@ -394,7 +394,7 @@ export class V3Client {
           id: e.id,
           topic: e.topic,
           params: { request: e.request, chainId: e.chainId },
-          verification: e.verification ?? unverified(),
+          appMetadata: e.appMetadata ?? unverified(),
         });
         break;
       case "session_event":

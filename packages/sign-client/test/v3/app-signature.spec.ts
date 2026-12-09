@@ -105,8 +105,8 @@ describe("Verify v4 App Signatures on the Sign v2 path", () => {
 
     const proposed = new Promise<any>((r) => v2Wallet.once("session_proposal", r));
     await v2Wallet.pair({ uri: uri! });
-    const { id, params, verification } = await proposed;
-    expect(verification).toEqual({ isVerified: false, isScam: false });
+    const { id, params, appMetadata } = await proposed;
+    expect(appMetadata).toEqual({ isVerified: false, isScam: false });
     expect(params.proposer.metadata).toEqual({ description: "sig-app" });
     // the legacy wallet hashes JSON.stringify of what it decrypted: the same digest, as hex
     const legacyHash = resolve.mock.calls[0][0].hash;
