@@ -47,6 +47,12 @@ export abstract class IEventClient {
     public telemetryEnabled: boolean,
   ) {}
 
+  /**
+   * POSTs one INIT event to pulse.walletconnect.org whether telemetryEnabled
+   * is true or false. The body includes client_id, user_agent, and domain.
+   * projectId is a query parameter. sdk name and version are included when
+   * both are passed.
+   */
   public abstract init(params?: EventClientTypes.InitParams): Promise<void>;
 
   public abstract createEvent(params: {

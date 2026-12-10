@@ -23,6 +23,14 @@ export declare namespace CoreTypes {
     storageOptions?: KeyValueStorageOptions;
     maxLogBlobSizeInBytes?: number;
     customStoragePrefix?: string;
+    /**
+     * Defaults to true. False stops storage of trace and error events and
+     * clears events that were saved but not sent. `eventClient.init()` still
+     * POSTs one INIT event to pulse.walletconnect.org when this is false.
+     * The body includes client_id, user_agent, and domain. projectId is on
+     * the request URL. sdk_name and sdk_version are included when init() is
+     * given both.
+     */
     telemetryEnabled?: boolean;
   }
 
