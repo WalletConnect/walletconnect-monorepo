@@ -84,11 +84,11 @@ export interface InitOutput {
   readonly intounderlyingsink_write: (a: number, b: number) => number;
   readonly intounderlyingsource_cancel: (a: number) => void;
   readonly intounderlyingsource_pull: (a: number, b: number) => number;
-  readonly __wasm_bindgen_func_elem_2597: (a: number, b: number) => void;
-  readonly __wasm_bindgen_func_elem_3497: (a: number, b: number) => void;
-  readonly __wasm_bindgen_func_elem_3755: (a: number, b: number, c: number, d: number) => void;
-  readonly __wasm_bindgen_func_elem_3757: (a: number, b: number, c: number, d: number) => void;
-  readonly __wasm_bindgen_func_elem_2639: (a: number, b: number, c: number) => void;
+  readonly __wasm_bindgen_func_elem_2569: (a: number, b: number) => void;
+  readonly __wasm_bindgen_func_elem_3469: (a: number, b: number) => void;
+  readonly __wasm_bindgen_func_elem_3727: (a: number, b: number, c: number, d: number) => void;
+  readonly __wasm_bindgen_func_elem_3729: (a: number, b: number, c: number, d: number) => void;
+  readonly __wasm_bindgen_func_elem_2611: (a: number, b: number, c: number) => void;
   readonly __wbindgen_export: (a: number, b: number) => number;
   readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
   readonly __wbindgen_export3: (a: number) => void;

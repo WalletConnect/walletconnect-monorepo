@@ -6,7 +6,8 @@ export declare namespace PendingRequestTypes {
     topic: string;
     id: number;
     params: SignClientTypes.EventArguments["session_request"]["params"];
-    appMetadata: Verify.AppMetadata;
+    /** @deprecated Will be removed in a future release. See `Verify.Context`. */
+    verifyContext: Verify.Context;
   }
 }
 export type IPendingRequest = IStore<number, PendingRequestTypes.Struct>;

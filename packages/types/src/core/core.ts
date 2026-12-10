@@ -31,6 +31,10 @@ export declare namespace CoreTypes {
     description: string;
     url: string;
     icons: string[];
+    /**
+     * @deprecated Will be removed in a future release. Verify v4 doesn't use it: the app's
+     * identity comes from its App Signature and WalletConnect's signed statement.
+     */
     verifyUrl?: string;
     redirect?: {
       native?: string;

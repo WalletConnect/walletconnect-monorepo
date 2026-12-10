@@ -81,7 +81,6 @@ describe("Verify v4 App Signatures on the Sign v2 path", () => {
     const sent = relaySends(app);
     const published = vi.spyOn(app.core.relayer, "publish");
     const register = vi.spyOn(app.core.verify, "register");
-    const resolve = vi.spyOn(v2Wallet.core.verify, "resolve");
 
     const { uri, approval } = await app.connect({ optionalNamespaces: namespaces });
     // the v3 proposal and the v2 fallback offer are both signed
@@ -105,11 +104,17 @@ describe("Verify v4 App Signatures on the Sign v2 path", () => {
 
     const proposed = new Promise<any>((r) => v2Wallet.once("session_proposal", r));
     await v2Wallet.pair({ uri: uri! });
-    const { id, params, appMetadata } = await proposed;
-    expect(appMetadata).toEqual({ isVerified: false, isScam: false });
-    expect(params.proposer.metadata).toEqual({ description: "sig-app" });
-    // the legacy wallet hashes JSON.stringify of what it decrypted: the same digest, as hex
-    const legacyHash = resolve.mock.calls[0][0].hash;
+    const { id, params, verifyContext } = await proposed;
+    expect(verifyContext.verified).toMatchObject({ origin: "", validation: "UNKNOWN" });
+    // signed, but without a statement (the relay here sends no appMetadata): no identity
+    expect(params.proposer.metadata).toEqual({
+      name: "",
+      description: "sig-app",
+      url: "",
+      icons: [],
+    });
+    // an older wallet hashes JSON.stringify of what it decrypted: the same digest, as hex
+    const legacyHash = hashMessage(JSON.stringify(JSON.parse(propose.requestJson)));
     expect(legacyHash).toBe(
       Buffer.from(subOf(offer.params.appSignature), "base64url").toString("hex"),
     );
@@ -122,7 +127,6 @@ describe("Verify v4 App Signatures on the Sign v2 path", () => {
     v2Wallet.once("session_request", ({ id, topic }) =>
       v2Wallet.respond({ topic, response: { id, jsonrpc: "2.0", result: "0xv2" } }),
     );
-    const requested = vi.spyOn(v2Wallet.core.verify, "resolve");
     const result = await app.request({
       topic: session.topic,
       chainId: "eip155:1",
@@ -135,7 +139,7 @@ describe("Verify v4 App Signatures on the Sign v2 path", () => {
     expect(publish?.params.plaintext).toBe(signed.requestJson);
     expect(subOf(publish!.params.appSignature)).toBe(b64u(signed.requestJson));
     expect(claimsOf(publish!.params.appSignature).cth).toBeUndefined();
-    expect(requested.mock.calls.at(-1)![0].hash).toBe(
+    expect(hashMessage(JSON.stringify(JSON.parse(signed.requestJson)))).toBe(
       Buffer.from(subOf(publish!.params.appSignature), "base64url").toString("hex"),
     );
     // the app's v2 responses and other messages aren't signed

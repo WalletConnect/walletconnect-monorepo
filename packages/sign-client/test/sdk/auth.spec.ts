@@ -15,7 +15,7 @@ import { RELAYER_EVENTS } from "@walletconnect/core";
 import { ethers } from "ethers";
 
 import { ENGINE_RPC_OPTS, SignClient } from "../../src";
-import { withoutIdentity } from "../../src/verification.js";
+import { withIdentity } from "../../src/verification.js";
 import { TEST_APP_METADATA_B, TEST_SIGN_CLIENT_OPTIONS, deleteClients, throttle } from "../shared";
 
 describe.concurrent("Authenticated Sessions", () => {
@@ -54,8 +54,12 @@ describe.concurrent("Authenticated Sessions", () => {
       Promise.race<void>([
         new Promise((resolve) => {
           wallet.on("session_authenticate", async (payload) => {
-            const appMetadata = payload.appMetadata;
-            expect(appMetadata).to.deep.eq({ isVerified: false, isScam: false });
+            // an unsigned app: no verified name, url or icons, and never its own
+            expect(payload.params.requester.metadata.name).to.eq("");
+            expect(payload.params.requester.metadata.url).to.eq("");
+            // the deprecated verifyContext, filled from Verify v4
+            expect(payload.verifyContext.verified.validation).to.eq("UNKNOWN");
+            expect(payload.verifyContext.verified.origin).to.eq("");
 
             // validate that the dapp has both `session_authenticate` & `session_proposal` stored
             // and expirer configured
@@ -307,8 +311,12 @@ describe.concurrent("Authenticated Sessions", () => {
     const result = await Promise.all([
       new Promise<void>((resolve) => {
         wallet.on("session_authenticate", async (payload) => {
-          const appMetadata = payload.appMetadata;
-          expect(appMetadata).to.deep.eq({ isVerified: false, isScam: false });
+          // an unsigned app: no verified name, url or icons, and never its own
+          expect(payload.params.requester.metadata.name).to.eq("");
+          expect(payload.params.requester.metadata.url).to.eq("");
+          // the deprecated verifyContext, filled from Verify v4
+          expect(payload.verifyContext.verified.validation).to.eq("UNKNOWN");
+          expect(payload.verifyContext.verified.origin).to.eq("");
 
           // validate that the dapp has both `session_authenticate` & `session_proposal` stored
           // and expirer configured
@@ -985,7 +993,7 @@ describe.concurrent("Authenticated Sessions", () => {
     // Ensure that pairing metadata has been set correctly on both peers: the wallet never keeps
     // the app's self-asserted identity.
     expect(wallet.pairing.get(walletSession.pairingTopic).peerMetadata).to.deep.eq(
-      withoutIdentity(TEST_SIGN_CLIENT_OPTIONS.metadata),
+      withIdentity(TEST_SIGN_CLIENT_OPTIONS.metadata),
     );
     expect(dapp.pairing.get(session.pairingTopic).peerMetadata).to.deep.eq(TEST_APP_METADATA_B);
 

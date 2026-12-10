@@ -9,9 +9,9 @@ import type {
   Verify,
 } from "@walletconnect/types";
 
+import { VERIFY_SERVER } from "@walletconnect/core";
 import { SIGN_V3_WASM } from "./wasm/wasm-data.js";
 import { WasmSignClient, initSync } from "./wasm/sign_v3.js";
-import { unverified, withoutIdentity } from "../verification.js";
 
 const STORAGE_PREFIX = "wc@3:";
 
@@ -38,12 +38,11 @@ interface V3Session {
   topic: string;
   role: "dapp" | "wallet";
   namespaces: SessionTypes.Namespaces;
-  /** App side: the wallet's metadata. */
-  walletMetadata?: SignClientTypes.Metadata;
-  /** Wallet side: the app's, without its self-asserted identity. */
-  dappMetadata?: SignClientTypes.PeerMetadata;
-  /** Wallet side: who the app is, from the proposal. */
-  appMetadata?: Verify.AppMetadata;
+  /**
+   * The peer's metadata. Wallet side, the app's `name`, `url` and `icons` are what WalletConnect
+   * vouches for (empty without it), never what the app claimed.
+   */
+  peerMetadata: SignClientTypes.Metadata;
   expiry: number;
 }
 interface V3Proposal {
@@ -55,11 +54,30 @@ interface V3Proposal {
     sessionProperties?: ProposalTypes.SessionProperties;
     scopedProperties?: ProposalTypes.ScopedProperties;
   };
-  metadata: SignClientTypes.PeerMetadata;
+  /** `name`, `url` and `icons` are what WalletConnect vouches for, never what the app claimed. */
+  metadata: SignClientTypes.Metadata;
   expiresAt: number;
-  appMetadata: Verify.AppMetadata;
+  verifyContext?: V3VerifyContext;
+}
+/** The v3 SDK's deprecated verify context, filled from Verify v4. */
+interface V3VerifyContext {
+  origin?: string;
+  validation: Verify.Context["verified"]["validation"];
+  isScam: boolean;
 }
 type V3Event = { type: string } & Record<string, any>;
+
+/** v2's `verifyContext` from the v3 SDK's. Nothing is fetched from `verifyUrl`. */
+function verifyContextOf(c: V3VerifyContext | undefined, verifyUrl?: string): Verify.Context {
+  return {
+    verified: {
+      origin: c?.origin ?? "",
+      validation: c?.validation ?? "UNKNOWN",
+      verifyUrl: verifyUrl || VERIFY_SERVER,
+      isScam: c?.isScam ?? false,
+    },
+  };
+}
 type Waiter = { resolve: (s: SessionTypes.Struct) => void; reject: (e: unknown) => void };
 
 /** An error from the v3 SDK: `code` is its own, such as `message_expired` or `not_found`. */
@@ -99,9 +117,9 @@ type Emit = <E extends SignClientTypes.Event>(
  * v3 has no counterpart for some v2 fields, so they are filled in:
  * - the pairing topic is the connection id, which is also the session topic;
  * - public keys are empty;
- * - `appMetadata` comes from Verify v4: the app's signature, checked by the Relay and the SDK,
- *   and the Relay's own `appMetadata` param. Wallets never see the app's own name, url or icons:
- *   a wallet session's `peer.metadata` has them empty.
+ * - Verify v4: a wallet sees the app's metadata with `name`, `url` and `icons` from the identity
+ *   WalletConnect vouches for (its statement, delivered by the Relay, checked by the SDK with the
+ *   app's signature), empty without one; never the app's own.
  * - a session doesn't keep the proposal's required and optional namespaces.
  */
 export class V3Client {
@@ -160,7 +178,7 @@ export class V3Client {
       expiry: p.expiresAt,
       relay: { protocol: "irn" },
       active: false,
-      peerMetadata: withoutIdentity(p.metadata),
+      peerMetadata: p.metadata,
     };
   };
 
@@ -315,14 +333,7 @@ export class V3Client {
       requiredNamespaces: {},
       optionalNamespaces: {},
       self: { publicKey: "", metadata: this.opts.metadata },
-      peer: {
-        publicKey: "",
-        metadata:
-          s.role === "wallet"
-            ? withoutIdentity(s.dappMetadata)
-            : (s.walletMetadata as SignClientTypes.Metadata),
-      },
-      ...(s.role === "wallet" && { appMetadata: s.appMetadata ?? unverified() }),
+      peer: { publicKey: "", metadata: s.peerMetadata },
     };
     this.sessions.set(session.topic, session);
     return session;
@@ -358,7 +369,7 @@ export class V3Client {
         this.dispatch("session_proposal", {
           id: p.proposalId,
           params,
-          appMetadata: p.appMetadata ?? unverified(),
+          verifyContext: verifyContextOf(p.verifyContext, p.metadata.verifyUrl),
         });
         break;
       }
@@ -394,7 +405,10 @@ export class V3Client {
           id: e.id,
           topic: e.topic,
           params: { request: e.request, chainId: e.chainId },
-          appMetadata: e.appMetadata ?? unverified(),
+          verifyContext: verifyContextOf(
+            e.verifyContext,
+            this.sessions.get(e.topic)?.peer.metadata.verifyUrl,
+          ),
         });
         break;
       case "session_event":

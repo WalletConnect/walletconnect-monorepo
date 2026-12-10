@@ -12,13 +12,50 @@ import type {
   VerifyStatementInvalidReason,
   VerifyStatementKeys,
 } from "@walletconnect/utils";
+import { VERIFY_SERVER } from "@walletconnect/core";
 import type { ProposalTypes, SignClientTypes, Verify } from "@walletconnect/types";
 
-/** An app the Relay vouches nothing for: unsigned, or on Sign v2. */
-export const unverified = (isScam = false): Verify.AppMetadata => ({
-  isVerified: false,
-  isScam,
-});
+/**
+ * Who the app is, from WalletConnect's signed identity statement (Verify v4), once the SDK checked
+ * it, the app's signature and that the signature is for this message: never from the app's own
+ * metadata. Wallets see it as the app's metadata `name`, `url` and `icons` ({@link withIdentity}).
+ */
+export interface AppIdentity {
+  /**
+   * The domain the Relay verified the app's signature for, e.g. "app.uniswap.org". Always the
+   * ASCII form (punycode for an internationalised name), never Unicode.
+   */
+  domain?: string;
+  /** Only when WalletConnect reviewed the app. */
+  name?: string;
+  /** Only when WalletConnect reviewed the app; hosted by WalletConnect. */
+  icon?: string;
+  /** Flagged as a scam, by the identity statement or the Relay. Absent when not flagged. */
+  isScam?: boolean;
+}
+
+/**
+ * The deprecated `verifyContext` wallets got before Verify v4, filled from Verify v4 so existing
+ * wallet code keeps working:
+ * - `validation`: `VALID` when WalletConnect's statement established the app's domain, else
+ *   `UNKNOWN`. Never `INVALID`: a message whose signature is for another message is dropped, never
+ *   shown.
+ * - `origin`: `https://` and that verified domain, else "".
+ * - `isScam`: the statement's or the Relay's scam flag.
+ * - `verifyUrl`: the app's own `metadata.verifyUrl` (deprecated), else the default Verify server, as
+ *   before. Nothing is fetched from it.
+ */
+export function verifyContextOf(identity: AppIdentity, verifyUrl?: string): Verify.Context {
+  const { domain } = identity;
+  return {
+    verified: {
+      origin: domain ? `https://${domain}` : "",
+      validation: domain ? "VALID" : "UNKNOWN",
+      verifyUrl: verifyUrl || VERIFY_SERVER,
+      isScam: identity.isScam === true,
+    },
+  };
+}
 
 /** The JSON-RPC error a wallet answers a request with when its App Signature is for another. */
 export const APP_SIGNATURE_MISMATCH = { code: -32600, message: "app_signature_mismatch" };
@@ -68,60 +105,40 @@ export function asciiDomain(origin: string): string | undefined {
   return undefined;
 }
 
-/**
- * The registrable domain a statement names (`claimed`) for the ASCII hostname `domain`, in its
- * ASCII form: undefined unless it is `domain` or a parent of it, so a wallet never emphasises
- * something `domain` doesn't end with. The SDK has no Public Suffix List of its own: WalletConnect
- * computes it and signs it in the statement.
- */
-export function registrableDomain(domain: string, claimed: string): string | undefined {
-  const ascii = asciiDomain(claimed);
-  if (!ascii) return undefined;
-  return domain === ascii || domain.endsWith(`.${ascii}`) ? ascii : undefined;
-}
-
 /** What a received statement is checked against, by default: the built-in keys, now. */
 export const statementContext = (
   keys: VerifyStatementKeys = BUILT_IN_VERIFY_STATEMENT_KEYS,
 ): VerifyStatementContext => ({ keys, nowS: Math.floor(Date.now() / 1000) });
 
-/** An app's `appMetadata`, with why the statement didn't establish its identity if it didn't. */
-export interface CheckedAppMetadata {
-  appMetadata: Verify.AppMetadata;
+/** An app's identity, with why the statement didn't establish it if it didn't. */
+export interface CheckedAppIdentity {
+  identity: AppIdentity;
   statementInvalid?: VerifyStatementInvalidReason;
 }
 
 /**
- * Sign v2: the `appMetadata` (who the app is) of a message the Relay delivered with its own
- * `appMetadata` param (`relayAppMetadata`), the same rules as Sign v3's. Undefined when its
- * `relayAppMetadata.appSignature` is for another message: `sub` isn't the hash of `plaintext`, the exact bytes the wallet decrypted (never a re-serialisation, which
- * differs from what apps on other SDKs encrypt). Any other claim, such as a `cth` older POC
- * backends signed, is ignored. Without `relayAppMetadata`, only the legacy attestation's `isScam`
- * counts.
+ * Who the app is, from a message the Relay delivered with its own `appMetadata` param
+ * (`relayAppMetadata`): the same rules on Sign v2 as Sign v3's. Undefined when its
+ * `relayAppMetadata.appSignature` is for another message: `sub` isn't the hash of `plaintext`, the
+ * exact bytes the wallet decrypted (never a re-serialisation, which differs from what apps on other
+ * SDKs encrypt). Any other claim, such as a `cth` older POC backends signed, is ignored.
  *
- * The identity (domain, name, business, icon, Business verified) comes only from WalletConnect's
- * signed statement, `relayAppMetadata.statement`, once it checks out in `ctx`
- * (`@walletconnect/utils` `verifyStatement`) and the app's JWT is signed by one of its keys: never from the Relay's plain
- * fields. Otherwise the app is unverified, with `statementInvalid` saying why. Scam warnings, from
- * the Relay or the statement, only take trust away, so both are kept.
+ * The identity comes only from WalletConnect's signed statement, `relayAppMetadata.statement`,
+ * once it checks out in `ctx` (`@walletconnect/utils` `verifyStatement`) and the app's JWT is
+ * signed by one of its keys: never from the Relay's plain fields. Otherwise there is none, with
+ * `statementInvalid` saying why. Unsigned, or without `relayAppMetadata`: none. `isScam` comes from
+ * the statement or the Relay's own `isScam`: flags only ever take trust away, so either counts.
  */
-export function checkAppMetadata(
+export function checkAppIdentity(
   relayAppMetadata: Record<string, unknown> | undefined,
   plaintext: string | undefined,
-  legacyIsScam = false,
   ctx: VerifyStatementContext = statementContext(),
-): CheckedAppMetadata | undefined {
-  if (!relayAppMetadata || typeof relayAppMetadata !== "object") {
-    return { appMetadata: unverified(legacyIsScam) };
-  }
-  const relaySimilarTo = str(relayAppMetadata.isSimilarTo);
-  const screening: Verify.AppMetadata = {
-    ...unverified(legacyIsScam || relayAppMetadata.isScam === true),
-    ...(relaySimilarTo && { isSimilarTo: relaySimilarTo }),
-  };
+): CheckedAppIdentity | undefined {
+  if (!relayAppMetadata || typeof relayAppMetadata !== "object") return { identity: {} };
+  const screening: AppIdentity = relayAppMetadata.isScam === true ? { isScam: true } : {};
   const jwt = str(relayAppMetadata.appSignature);
-  // unsigned: no identity, whatever else the Relay sent
-  if (!jwt) return { appMetadata: screening };
+  // unsigned: no identity, whatever else the Relay sent, only its scam flag
+  if (!jwt) return { identity: screening };
   const claims = decodeAppSignatureClaims(jwt);
   const bound = !!claims && plaintext !== undefined && claims.sub === hashPlaintext(plaintext);
   if (!bound) return undefined;
@@ -139,45 +156,33 @@ export function checkAppMetadata(
     }
     return result;
   })();
-  if ("invalid" in checked) return { appMetadata: screening, statementInvalid: checked.invalid };
+  if ("invalid" in checked) return { identity: screening, statementInvalid: checked.invalid };
 
   const st = checked.statement;
-  const { isVerified } = st;
-  // A business name stands for Business verified: never without it.
-  const organizationName = isVerified ? st.organizationName : undefined;
   const domain = asciiDomain(st.domain);
-  const registrable =
-    domain && st.registrableDomain ? registrableDomain(domain, st.registrableDomain) : undefined;
-  const isSimilarTo = st.isSimilarTo ?? relaySimilarTo;
   return {
-    appMetadata: {
-      ...screening,
-      isScam: screening.isScam || st.isScam,
-      ...(isSimilarTo && { isSimilarTo }),
+    identity: {
       ...(domain && { domain }),
-      ...(registrable && { registrableDomain: registrable }),
       ...(st.name && { name: st.name }),
       ...(st.icon && { icon: st.icon }),
-      ...(organizationName && { organizationName }),
-      isVerified,
+      ...((screening.isScam || st.isScam) && { isScam: true }),
     },
   };
 }
 
-/** {@link checkAppMetadata}'s `appMetadata` alone. */
-export function appMetadataFrom(
+/** {@link checkAppIdentity}'s `identity` alone. */
+export function appIdentityFrom(
   relayAppMetadata: Record<string, unknown> | undefined,
   plaintext: string | undefined,
-  legacyIsScam = false,
   ctx: VerifyStatementContext = statementContext(),
-): Verify.AppMetadata | undefined {
-  return checkAppMetadata(relayAppMetadata, plaintext, legacyIsScam, ctx)?.appMetadata;
+): AppIdentity | undefined {
+  return checkAppIdentity(relayAppMetadata, plaintext, ctx)?.identity;
 }
 
 /**
  * The domain a received message's App Signature is for: its `iss`. Undefined when unsigned. The
  * Relay only delivers a signature it accepted, so `iss` is a domain it verified; only use it once
- * {@link appMetadataFrom} checked `sub`.
+ * {@link checkAppIdentity} checked `sub`.
  */
 export function signedDomain(
   relayAppMetadata: Record<string, unknown> | undefined,
@@ -196,7 +201,7 @@ export type PinnedDomainRefusal =
  * Wallet side: a session stays signed. It is pinned to the first domain that signs on it: the
  * proposal's (or authenticate request's) `iss` if it was signed, else the `iss` of the first
  * accepted signed request. Once pinned, a request that is unsigned, or signed for another domain,
- * is refused. Before, an unsigned request passes, shown as unverified. `signedBy` is the request's
+ * is refused. Before, an unsigned request passes, with no identity. `signedBy` is the request's
  * {@link signedDomain}. `pin` is the domain to persist when this request pinned the session.
  */
 export function checkPinnedDomain(
@@ -211,35 +216,31 @@ export function checkPinnedDomain(
   return {};
 }
 
-/** An app's metadata as a wallet keeps it: its self-asserted name, url and icons emptied. */
-export function withoutIdentity(
-  metadata: SignClientTypes.PeerMetadata | undefined,
-): SignClientTypes.Metadata {
-  return { ...peerMetadata(metadata), name: "", url: "", icons: [] };
-}
-
 /**
- * An app's metadata as a wallet sees it: description and redirect only. `verifyUrl` (the legacy
- * Verify v2/v3 attestation server) is read by the SDK from the raw proposal and never handed to
- * wallets.
+ * An app's metadata as a wallet keeps and sees it: `name`, `url` and `icons` from the verified
+ * `identity`, never what the app claimed, and empty ("", "", []) without one. `url` is `https://`
+ * and the verified domain. `description`, `redirect` and the deprecated `verifyUrl` stay the app's
+ * own.
  */
-export function peerMetadata(
-  metadata: SignClientTypes.PeerMetadata | undefined,
-): SignClientTypes.PeerMetadata {
-  const { description, redirect } = metadata ?? {};
+export function withIdentity(
+  metadata: Partial<SignClientTypes.Metadata> | undefined,
+  identity: AppIdentity = {},
+): SignClientTypes.Metadata {
+  const { description, redirect, verifyUrl } = metadata ?? {};
   return {
+    name: identity.name ?? "",
     description: description ?? "",
+    url: identity.domain ? `https://${identity.domain}` : "",
+    icons: identity.icon ? [identity.icon] : [],
+    ...(verifyUrl && { verifyUrl }),
     ...(redirect && { redirect }),
   };
 }
 
-/** A proposal as a wallet sees it. */
+/** A proposal as a wallet sees it: no legacy attestation, no pinned domain. */
 export function walletProposal(p: ProposalTypes.Struct): ProposalTypes.WalletStruct {
-  const { proposer, attestation: _a, encryptedId: _e, appMetadata: _v, appDomain: _d, ...rest } = p;
-  return {
-    ...rest,
-    proposer: { publicKey: proposer.publicKey, metadata: peerMetadata(proposer.metadata) },
-  };
+  const { attestation: _a, encryptedId: _e, appDomain: _d, ...rest } = p;
+  return rest;
 }
 
 /** The app refused to sign, so the message isn't sent. */

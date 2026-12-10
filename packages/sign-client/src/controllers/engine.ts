@@ -32,15 +32,16 @@ import {
   APP_SIGNATURE_MISMATCH,
   APP_SIGNATURE_REQUIRED,
   TAG_MISMATCH,
-  checkAppMetadata,
+  checkAppIdentity,
   checkPinnedDomain,
   signedDomain,
   statementContext,
   signV2Request,
-  unverified,
+  verifyContextOf,
   walletProposal,
-  withoutIdentity,
+  withIdentity,
 } from "../verification.js";
+import type { AppIdentity } from "../verification.js";
 import { FIVE_MINUTES, ONE_SECOND, toMiliseconds } from "@walletconnect/time";
 import {
   EnginePrivate,
@@ -50,7 +51,6 @@ import {
   IEngineEvents,
   JsonRpcTypes,
   PendingRequestTypes,
-  Verify,
   CoreTypes,
   ProposalTypes,
   RelayerTypes,
@@ -544,7 +544,6 @@ export class Engine extends IEngine {
       },
       controller: selfPublicKey,
       transportType: TRANSPORT_TYPES.relay,
-      appMetadata: proposal.appMetadata ?? unverified(),
       ...(proposal.appDomain && { appDomain: proposal.appDomain }),
       authentication: proposalRequestsResponses?.authentication,
       walletPayResult: proposalRequestsResponses?.walletPay,
@@ -1309,7 +1308,7 @@ export class Engine extends IEngine {
     await this.setAuthRequest(authenticateId, {
       request: {
         ...request,
-        appMetadata: unverified(),
+        verifyContext: {} as any,
       },
       pairingTopic,
       transportType,
@@ -1689,7 +1688,7 @@ export class Engine extends IEngine {
       expiryTimestamp: request.expiryTimestamp,
       id,
       pairingTopic,
-      appMetadata: request.appMetadata ?? unverified(),
+      verifyContext: request.verifyContext,
       transportType,
     });
   };
@@ -1697,7 +1696,7 @@ export class Engine extends IEngine {
   private setPendingSessionRequest: EnginePrivate["setPendingSessionRequest"] = async (
     pendingRequest: PendingRequestTypes.Struct,
   ) => {
-    const { id, topic, params, appMetadata } = pendingRequest;
+    const { id, topic, params, verifyContext } = pendingRequest;
     const expiry =
       params.request.expiryTimestamp || calcExpiry(ENGINE_RPC_OPTS.wc_sessionRequest.req.ttl);
     this.client.core.expirer.set(id, expiry);
@@ -1705,7 +1704,7 @@ export class Engine extends IEngine {
       id,
       topic,
       params,
-      appMetadata,
+      verifyContext,
     });
   };
 
@@ -2316,17 +2315,9 @@ export class Engine extends IEngine {
       this.isValidConnect({ ...payload.params });
       const expiryTimestamp =
         params.expiryTimestamp || calcExpiry(ENGINE_RPC_OPTS.wc_sessionPropose.req.ttl);
-      const appMetadata = await this.getAppMetadata({
-        topic,
-        payload,
-        attestationId: attestation,
-        plaintext,
-        legacyPlaintext: JSON.stringify(payload),
-        encryptedId,
-        verifyUrl: params.proposer.metadata?.verifyUrl,
-        relayAppMetadata,
-      });
-      // The app's self-asserted identity is never kept or shown.
+      const identity = this.getAppIdentity({ topic, payload, plaintext, relayAppMetadata });
+      // The app's self-asserted name, url and icons are never kept or shown: they are the
+      // verified identity's, or empty.
       const proposal: ProposalTypes.Struct = {
         id,
         pairingTopic: topic,
@@ -2336,9 +2327,8 @@ export class Engine extends IEngine {
         ...params,
         proposer: {
           ...params.proposer,
-          metadata: withoutIdentity(params.proposer.metadata),
+          metadata: withIdentity(params.proposer.metadata, identity),
         },
-        appMetadata,
         // Set here even when undefined, so the app's params can't set it.
         appDomain: signedDomain(relayAppMetadata),
       };
@@ -2349,7 +2339,7 @@ export class Engine extends IEngine {
       this.client.events.emit("session_proposal", {
         id,
         params: walletProposal(proposal),
-        appMetadata,
+        verifyContext: verifyContextOf(identity, params.proposer.metadata?.verifyUrl),
       });
     } catch (err: any) {
       await this.sendError({
@@ -2676,31 +2666,30 @@ export class Engine extends IEngine {
   };
 
   private onSessionRequest: EnginePrivate["onSessionRequest"] = async (args) => {
-    const { topic, payload, attestation, encryptedId, transportType, relayAppMetadata, plaintext } =
-      args;
+    const { topic, payload, transportType, relayAppMetadata, plaintext } = args;
     const { id, params } = payload;
     try {
       await this.isValidRequest({ topic, ...params });
       const session = this.client.session.get(topic);
-      const appMetadata = await this.getAppMetadata({
+      const identity = this.getAppIdentity({
         topic,
         payload,
-        attestationId: attestation,
         plaintext,
-        legacyPlaintext: JSON.stringify(formatJsonRpcRequest("wc_sessionRequest", params, id)),
-        encryptedId,
-        // The session keeps no verifyUrl (wallets never see it); the default Verify server
-        // serves the same legacy attestations.
-        verifyUrl: undefined,
         transportType,
         relayAppMetadata,
       });
-      await this.checkPinnedDomain({ session, payload, relayAppMetadata, transportType });
+      await this.checkPinnedDomain({
+        session,
+        payload,
+        relayAppMetadata,
+        transportType,
+        identity,
+      });
       const request = {
         id,
         topic,
         params,
-        appMetadata,
+        verifyContext: verifyContextOf(identity, session.peer.metadata.verifyUrl),
       };
       await this.setPendingSessionRequest(request);
 
@@ -2798,32 +2787,28 @@ export class Engine extends IEngine {
   private onSessionAuthenticateRequest: EnginePrivate["onSessionAuthenticateRequest"] = async (
     args,
   ) => {
-    const { topic, payload, attestation, encryptedId, transportType, relayAppMetadata, plaintext } =
-      args;
+    const { topic, payload, transportType, relayAppMetadata, plaintext } = args;
     try {
       const { authPayload, expiryTimestamp } = payload.params;
-      const appMetadata = await this.getAppMetadata({
+      const identity = this.getAppIdentity({
         topic,
         payload,
-        attestationId: attestation,
         plaintext,
-        legacyPlaintext: JSON.stringify(payload),
-        encryptedId,
-        verifyUrl: payload.params.requester.metadata?.verifyUrl,
         transportType,
         relayAppMetadata,
       });
-      // The app's self-asserted identity is never kept or shown.
+      // The app's self-asserted name, url and icons are never kept or shown: they are the
+      // verified identity's, or empty.
       const requester = {
         ...payload.params.requester,
-        metadata: withoutIdentity(payload.params.requester.metadata),
+        metadata: withIdentity(payload.params.requester.metadata, identity),
       };
       const pendingRequest = {
         requester,
         pairingTopic: topic,
         id: payload.id,
         authPayload,
-        appMetadata,
+        verifyContext: verifyContextOf(identity, payload.params.requester.metadata?.verifyUrl),
         appDomain: signedDomain(relayAppMetadata),
         expiryTimestamp,
       };
@@ -2842,7 +2827,7 @@ export class Engine extends IEngine {
         topic,
         params: { ...payload.params, requester },
         id: payload.id,
-        appMetadata,
+        verifyContext: pendingRequest.verifyContext,
       });
     } catch (err: any) {
       this.client.logger.error(err);
@@ -2946,13 +2931,13 @@ export class Engine extends IEngine {
     }
     this.sessionRequestQueue.state = ENGINE_QUEUE_STATES.active;
     this.emittedSessionRequests.add(request.id);
-    const { verifyContext: _legacy, ...rest } = request as PendingRequestTypes.Struct & {
-      verifyContext?: unknown;
+    // a request stored by an earlier POC build may carry an appMetadata, and no verifyContext
+    const { appMetadata: _appMetadata, ...rest } = request as PendingRequestTypes.Struct & {
+      appMetadata?: unknown;
     };
-    // a request stored by an older version has no appMetadata
     this.client.events.emit("session_request", {
       ...rest,
-      appMetadata: rest.appMetadata ?? unverified(),
+      verifyContext: rest.verifyContext ?? verifyContextOf({}),
     });
   };
 
@@ -3528,59 +3513,32 @@ export class Engine extends IEngine {
   };
 
   /**
-   * A Sign v2 request's `appMetadata`, who the app is. With the Relay's `appMetadata` param
-   * (`relayAppMetadata`), the same rules as Sign v3: identity only once its `appSignature`'s
-   * `sub` checks out against `plaintext`, the exact bytes the app encrypted, as decrypted. Without
-   * it, the legacy attestation's `isScam` only: a legacy attestation never gives a domain, name or
-   * icon. Throws `APP_SIGNATURE_MISMATCH`, after emitting `app_signature_mismatch`, when the
-   * signature is for another message.
+   * Who the app sending a Sign v2 proposal or request is. With the Relay's `appMetadata` param
+   * (`relayAppMetadata`), the same rules as Sign v3: an identity only once its `appSignature`'s
+   * `sub` checks out against `plaintext`, the exact bytes the app encrypted, as decrypted, and its
+   * statement checks out. Otherwise none: the wallet sees the app's `name`, `url` and `icons`
+   * empty. Link mode requests skip the Relay, so have none. Throws `APP_SIGNATURE_MISMATCH`, after
+   * emitting `app_signature_mismatch`, when the signature is for another message.
    */
-  private getAppMetadata = async (params: {
+  private getAppIdentity = (params: {
     topic: string;
     payload: JsonRpcRequest;
-    attestationId?: string;
     /** The decrypted plaintext exactly as received, which `sub` covers. */
     plaintext?: string;
-    /** What the legacy attestation's hash covers: the request as JS apps serialise it. */
-    legacyPlaintext: string;
-    encryptedId?: string;
-    verifyUrl?: string;
     transportType?: RelayerTypes.TransportType;
     relayAppMetadata?: Record<string, unknown>;
-  }): Promise<Verify.AppMetadata> => {
-    const {
-      topic,
-      payload,
-      attestationId,
-      plaintext,
-      legacyPlaintext,
-      encryptedId,
-      verifyUrl,
-      transportType,
-    } = params;
-    if (transportType === TRANSPORT_TYPES.link_mode) return unverified();
-    let legacyIsScam = false;
-    try {
-      const result = await this.client.core.verify.resolve({
-        attestationId,
-        hash: hashMessage(legacyPlaintext),
-        encryptedId,
-        verifyUrl,
-      });
-      legacyIsScam = result?.isScam ?? false;
-    } catch (e) {
-      this.client.logger.warn(e);
-    }
-    const checked = checkAppMetadata(
+  }): AppIdentity => {
+    const { topic, payload, plaintext, transportType } = params;
+    if (transportType === TRANSPORT_TYPES.link_mode) return {};
+    const checked = checkAppIdentity(
       params.relayAppMetadata,
       plaintext,
-      legacyIsScam,
       statementContext(this.client.verifyStatementKeys),
     );
     if (checked) {
       if (checked.statementInvalid) {
         this.client.logger.warn(
-          `Verify v4: ${checked.statementInvalid} on ${topic}: shown as unverified`,
+          `Verify v4: ${checked.statementInvalid} on ${topic}: no verified identity`,
         );
         const domain = signedDomain(params.relayAppMetadata);
         this.client.events.emit("app_statement_invalid", {
@@ -3591,7 +3549,7 @@ export class Engine extends IEngine {
           reason: checked.statementInvalid,
         });
       }
-      return checked.appMetadata;
+      return checked.identity;
     }
     this.client.events.emit("app_signature_mismatch", {
       topic,
@@ -3603,8 +3561,9 @@ export class Engine extends IEngine {
 
   /**
    * Verify v4, wallet: a session stays signed (see `SessionTypes.Struct.appDomain`). Call once
-   * `getAppMetadata` checked the request's `sub`. Pins the session to the request's domain if it
-   * isn't yet; throws `APP_SIGNATURE_REQUIRED` or `APP_SIGNATURE_DOMAIN_CHANGED`, after emitting
+   * `getAppIdentity` checked the request's `sub`. Pins the session to the request's domain if it
+   * isn't yet, and then shows the request's `identity` as the app's metadata (the proposal was
+   * unsigned, so the session had none); throws `APP_SIGNATURE_REQUIRED` or `APP_SIGNATURE_DOMAIN_CHANGED`, after emitting
    * the event of the same name, when the request is unsigned or signed by another domain than the
    * pinned one. Link mode requests skip the Relay, so never carry a signature: they're let through.
    */
@@ -3613,13 +3572,17 @@ export class Engine extends IEngine {
     payload: JsonRpcRequest;
     relayAppMetadata?: Record<string, unknown>;
     transportType?: RelayerTypes.TransportType;
+    identity: AppIdentity;
   }) => {
-    const { session, payload, relayAppMetadata, transportType } = params;
+    const { session, payload, relayAppMetadata, transportType, identity } = params;
     if (transportType === TRANSPORT_TYPES.link_mode) return;
     const { topic } = session;
     const { pin, refusal } = checkPinnedDomain(session.appDomain, signedDomain(relayAppMetadata));
     if (pin) {
-      await this.client.session.update(topic, { appDomain: pin });
+      await this.client.session.update(topic, {
+        appDomain: pin,
+        peer: { ...session.peer, metadata: withIdentity(session.peer.metadata, identity) },
+      });
       return;
     }
     if (!refusal) return;

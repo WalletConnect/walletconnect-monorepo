@@ -3,7 +3,18 @@ import { IKeyValueStorage } from "@walletconnect/keyvaluestorage";
 import { ICore } from "./core.js";
 
 export declare namespace Verify {
-  /** The legacy (Verify v2/v3) attestation's result. Internal: wallets get `AppMetadata`. */
+  /**
+   * @deprecated Will be removed in a future release. What a wallet knows about who sent a
+   * proposal or request: since Verify v4, filled from the app's App Signature and WalletConnect's
+   * signed statement, no longer from the Verify v2/v3 attestation:
+   * - `validation`: `VALID` when the statement established the app's domain, else `UNKNOWN`. Never
+   *   `INVALID`: a message whose App Signature is for another message is dropped, never shown.
+   * - `origin`: `https://` and that verified domain, else "".
+   * - `isScam`: the statement's or the Relay's scam flag.
+   * - `verifyUrl`: the app's (deprecated) `metadata.verifyUrl`, else the default Verify server.
+   *
+   * The verified name, url and icons are also the app's metadata `name`, `url` and `icons`.
+   */
   export interface Context {
     verified: {
       origin: string;
@@ -11,46 +22,6 @@ export declare namespace Verify {
       verifyUrl: string;
       isScam?: boolean;
     };
-  }
-
-  /**
-   * Who the app is, as the Relay vouches for it (Verify v4). Every field comes from the Relay,
-   * once the SDK checked that the app's signature is for this message: never from the app's own
-   * metadata. Show what's present. An unsigned request, or one on Sign v2, has no domain, name or
-   * icon; on Sign v2, `isScam` comes from a legacy attestation.
-   */
-  export interface AppMetadata {
-    /**
-     * The domain the Relay verified the app's signature for, e.g. "app.uniswap.org". Always the
-     * ASCII form (punycode for an internationalised name, e.g. "app.xn--uniswp-7nf.org"), never
-     * Unicode, so look-alike characters can't pass for another domain.
-     *
-     * Display rule: show this ASCII form, never a Unicode rendering of it. Never truncate
-     * `registrableDomain`, and emphasise it (e.g. bold) within `domain`: it's the part that says
-     * who controls the domain. Truncate only the labels to its left, if anything.
-     */
-    domain?: string;
-    /**
-     * `domain`'s registrable domain (eTLD+1), e.g. "uniswap.org" for "app.uniswap.org", or
-     * "alice.github.io": the identity statement's `registrableDomain`, which WalletConnect
-     * computes from the Public Suffix List (private suffixes included). ASCII, like `domain`.
-     * Absent without a valid statement, when the statement has none (an IP address, a bare public
-     * suffix), or when it isn't `domain` or a parent of it.
-     */
-    registrableDomain?: string;
-    /** Only when WalletConnect reviewed the app. */
-    name?: string;
-    /** Only when WalletConnect reviewed the app; hosted by WalletConnect. */
-    icon?: string;
-    /**
-     * The business WalletConnect reviewed behind the app, only with `isVerified` (Business
-     * verified). Show "`name` · by `organizationName` ✓".
-     */
-    organizationName?: string;
-    isVerified: boolean;
-    isScam: boolean;
-    /** A domain this app looks like. */
-    isSimilarTo?: string;
   }
 
   /**

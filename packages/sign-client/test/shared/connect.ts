@@ -18,7 +18,7 @@ import {
 } from "./values.js";
 import { Clients } from "./init.js";
 import { RELAYER_EVENTS } from "../../../core/src/index.js";
-import { withoutIdentity } from "../../src/verification.js";
+import { withIdentity } from "../../src/verification.js";
 
 export interface TestConnectParams {
   requiredNamespaces?: ProposalTypes.RequiredNamespaces;
@@ -206,10 +206,10 @@ export async function testConnectMethod(clients: Clients, params?: TestConnectPa
   // testing expiry is not reliable as on slow networks we take longer to settle
   // expect(Math.abs(sessionA.expiry - sessionB.expiry)).to.be.lessThanOrEqual(5);
   // participants
-  // the wallet never keeps the app's self-asserted identity
+  // the wallet never keeps the app's self-asserted identity: an unsigned app has none
   expect(sessionB.peer).to.eql({
     publicKey: sessionA.self.publicKey,
-    metadata: withoutIdentity(sessionA.self.metadata),
+    metadata: withIdentity(sessionA.self.metadata),
   });
   expect(sessionA.peer).to.eql(sessionB.self);
   // controller
@@ -217,9 +217,8 @@ export async function testConnectMethod(clients: Clients, params?: TestConnectPa
   expect(sessionA.controller).to.eql(sessionA.peer.publicKey);
   expect(sessionB.controller).to.eql(sessionB.self.publicKey);
   // metadata
-  expect(withoutIdentity(sessionA.self.metadata)).to.eql(sessionB.peer.metadata);
+  expect(withIdentity(sessionA.self.metadata)).to.eql(sessionB.peer.metadata);
   expect(sessionB.self.metadata).to.eql(sessionA.peer.metadata);
-  expect(sessionB.appMetadata).to.eql({ isVerified: false, isScam: false });
 
   if (!pairingA) throw new Error("expect pairing A to be defined");
   if (!pairingB) throw new Error("expect pairing B to be defined");

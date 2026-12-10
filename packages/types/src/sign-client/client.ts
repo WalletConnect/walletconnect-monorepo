@@ -30,20 +30,19 @@ export declare namespace SignClientTypes {
     | "app_statement_invalid"
     | "tag_mismatch";
 
-  /**
-   * What a wallet sees of an app's metadata: no self-asserted identity (`name`, `url`, `icons`).
-   * Who the app is comes from `Verify.AppMetadata` only.
-   */
-  type PeerMetadata = Pick<Metadata, "description" | "redirect">;
-
   interface BaseEventArgs<T = unknown> {
     id: number;
     topic: string;
     params: T;
   }
   interface EventArguments {
+    /**
+     * Verify v4: `params.proposer.metadata`'s `name`, `url` and `icons` are what WalletConnect
+     * vouches for (empty without it), never what the app claimed. See `ProposalTypes.WalletStruct`.
+     */
     session_proposal: {
-      appMetadata: Verify.AppMetadata;
+      /** @deprecated Will be removed in a future release. See `Verify.Context`. */
+      verifyContext: Verify.Context;
     } & Omit<BaseEventArgs<ProposalTypes.WalletStruct>, "topic">;
     session_update: BaseEventArgs<{ namespaces: SessionTypes.Namespaces }>;
     session_extend: Omit<BaseEventArgs, "params">;
@@ -51,7 +50,8 @@ export declare namespace SignClientTypes {
     session_delete: Omit<BaseEventArgs, "params">;
     session_expire: { topic: string };
     session_request: {
-      appMetadata: Verify.AppMetadata;
+      /** @deprecated Will be removed in a future release. See `Verify.Context`. */
+      verifyContext: Verify.Context;
     } & BaseEventArgs<{
       request: { method: string; params: any; expiryTimestamp?: number };
       chainId: string;
@@ -66,8 +66,13 @@ export declare namespace SignClientTypes {
       event: { name: string; data: any };
       chainId: string;
     }>;
+    /**
+     * Verify v4: `params.requester.metadata`'s `name`, `url` and `icons` are what WalletConnect
+     * vouches for (empty without it), never what the app claimed.
+     */
     session_authenticate: {
-      appMetadata: Verify.AppMetadata;
+      /** @deprecated Will be removed in a future release. See `Verify.Context`. */
+      verifyContext: Verify.Context;
       transportType?: RelayerTypes.TransportType;
     } & BaseEventArgs<AuthTypes.AuthRequestEventArgs>;
     proposal_expire: { id: number };
@@ -98,9 +103,8 @@ export declare namespace SignClientTypes {
      * Wallet: a signed proposal or request whose Verify v4 identity statement didn't check out
      * (`reason`: `statement_missing`, `statement_malformed`, `statement_unknown_key`,
      * `statement_bad_signature`, `statement_expired`, `statement_domain_mismatch` or
-     * `statement_app_key_mismatch`). It
-     * was delivered, shown as unverified (with any scam warnings). `domain` is the App Signature's
-     * `iss`.
+     * `statement_app_key_mismatch`). It was delivered, with the app's `name`, `url` and `icons`
+     * empty. `domain` is the App Signature's `iss`.
      */
     app_statement_invalid: {
       topic: string;

@@ -55,8 +55,12 @@ describe("Authenticated Sessions", () => {
       new Promise<void>((resolve, reject) => {
         wallet.once("session_proposal", async (payload) => {
           console.log("session_proposal", JSON.stringify(payload, null, 2));
-          const appMetadata = payload.appMetadata;
-          expect(appMetadata).to.deep.eq({ isVerified: false, isScam: false });
+          // an unsigned app: no verified name, url or icons, and never its own
+          expect(payload.params.proposer.metadata.name).to.eq("");
+          expect(payload.params.proposer.metadata.url).to.eq("");
+          // the deprecated verifyContext, filled from Verify v4
+          expect(payload.verifyContext.verified.validation).to.eq("UNKNOWN");
+          expect(payload.verifyContext.verified.origin).to.eq("");
 
           if (!payload.params.requests?.walletPay) {
             reject(new Error("walletPay is required"));

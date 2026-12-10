@@ -24,20 +24,18 @@ This library provides a Sign Client for WalletConnect v2.0 Protocol for both Dap
   - Public keys are empty.
   - A session doesn't keep the proposal's required and optional namespaces.
 - **Verify v4 (experimental).**
-  - **What wallets see:** `appMetadata`, a `Verify.AppMetadata` `{ domain?, registrableDomain?, name?, icon?, isVerified, isScam, isSimilarTo? }`, on `session_proposal`, `session_request`, `session_authenticate` and a wallet's session. Show whatever is present.
-    - `domain` is always ASCII: an internationalised name comes as punycode (`app.xn--uniswp-7nf.org`), never Unicode. `registrableDomain` is its eTLD+1 per the Public Suffix List, private suffixes included (`uniswap.org`, `alice.github.io`), absent for an IP address or a bare suffix.
-    - **Display rule:** show the ASCII `domain`, never a Unicode rendering; never truncate `registrableDomain`, and emphasise it within `domain`. Truncate only the labels to its left, if anything.
-    - **Sign v3:** every field comes from the Relay's own `appMetadata` param, once the SDK checked that the app's signature is for that message.
-    - **Sign v2, or unsigned:** `{ isVerified: false, isScam }`, with `isScam` from the legacy attestation. If the Relay adds `appMetadata` to a Sign v2 delivery, the Sign v3 rules apply to it.
-    - The app's JWT comes in the Relay's `appMetadata.appSignature`. It isn't exposed in the wallet's `appMetadata`.
-  - **No self-asserted identity:** wallets never see the app's own `name`, `url` or `icons`.
-    - A proposal's `proposer.metadata` is `{ description, redirect?, verifyUrl? }`.
-    - A wallet's stored proposals, sessions and pairings keep those fields empty. `SessionTypes.PeerMetadata` marks them `@deprecated`: wallets must use `appMetadata`.
+  - **What wallets see:** the app's usual metadata, with its verified identity. `session_proposal`'s `params.proposer.metadata`, `session_authenticate`'s `params.requester.metadata` and a wallet session's `peer.metadata` keep their shape (`name`, `description`, `url`, `icons`, `redirect?`, `verifyUrl?`), but `name`, `url` and `icons` are never what the app claimed:
+    - `url` is `https://` and the domain the app's App Signature was verified for, from WalletConnect's signed statement. Always ASCII: an internationalised name comes as punycode (`https://app.xn--uniswp-7nf.org`), never Unicode. Show it as is.
+    - `name` and `icons` are the name and icon WalletConnect reviewed (Business verified), if any.
+    - Without a valid statement (unsigned, Sign v2 without the Relay's `appMetadata`, link mode), they are empty: `""`, `""`, `[]`.
+    - `description`, `redirect` and the deprecated `verifyUrl` are the app's own.
+    - **Sign v3:** the statement comes in the Relay's own `appMetadata` param, used once the SDK checked that the app's signature is for that message. If the Relay adds `appMetadata` to a Sign v2 delivery, the same rules apply.
+  - **`verifyContext` (deprecated, to be removed in a future release)** stays on `session_proposal`, `session_request` and `session_authenticate`, filled from Verify v4: `validation` `VALID` when the statement established the app's domain, else `UNKNOWN` (never `INVALID`); `origin` `https://` and that domain, else `""`; `isScam` the statement's or the Relay's scam flag; `verifyUrl` the app's `metadata.verifyUrl`, else the default Verify server. The legacy attestation is no longer fetched.
   - **A mismatch drops the message (Sign v3, and Sign v2 with the Relay's `appMetadata`):** a message whose App Signature is for another message never reaches the wallet.
     - A request is answered with the JSON-RPC error `{ code: -32600, message: "app_signature_mismatch" }`, and `app_signature_mismatch` fires with `{ topic, id?, method? }`.
     - A mismatched proposal makes `pair()` reject with `app_signature_mismatch`.
   - **A session stays signed (wallets):** signing the proposal is optional. A session is pinned to the first domain that signs on it: the proposal's (or authenticate request's) `iss` if it was signed, else the first accepted signed request's. The pin is kept with the session (`appDomain`), so it survives restarts.
-    - Before it's pinned, an unsigned request is shown, unverified.
+    - Before it's pinned, an unsigned request is shown, with no identity.
     - Once pinned, an unsigned request is dropped and never shown: `app_signature_required` fires with `{ topic, id?, method?, domain }`, and it's answered with `{ code: -32600, message: "app_signature_required" }`. One signed by another domain is dropped the same way, with `app_signature_domain_changed` and `{ topic, id?, method?, domain, signedBy }`.
     - **Sign v2:** only `wc_sessionRequest` is checked, the one signed request on a session; link mode requests, which skip the Relay and carry no signature, are let through. **Sign v3:** every request from the app.
   - **A request must come under its method's tag (wallets):** the Relay can't read an encrypted method, so it decides from the envelope tag whether a message must be signed. A request under another method's tag (a `wc_sessionRequest` under 1109, or a Sign v3 `wc_sessionRequest` sent as an event) could dodge that. A missing tag counts as a mismatch; responses and link mode requests aren't checked. `SignClient.init({ tagCheck })` decides what happens, on Sign v2 and v3:

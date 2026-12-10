@@ -103,12 +103,16 @@ describe.skipIf(!jwk)("Verify v4 App Signatures, live", () => {
     for (const c of [app, wallet]) c?.events.removeAllListeners();
   });
 
-  it("the wallet sees the signing domain on the proposal and a request", async () => {
+  it("the wallet sees the signing domain as the app's url, on the proposal and the session", async () => {
     const { uri, approval } = await app.connect({ optionalNamespaces: namespaces });
     const proposed = next(wallet, "session_proposal");
     await wallet.pair({ uri: uri! });
     const proposal = await proposed;
-    expect(proposal.appMetadata?.domain).toBe(domain);
+    expect(proposal.params.proposer.metadata.url).toBe(`https://${domain}`);
+    expect(proposal.verifyContext.verified).toMatchObject({
+      origin: `https://${domain}`,
+      validation: "VALID",
+    });
     const { acknowledged } = await wallet.approve({
       id: proposal.id,
       namespaces: { eip155: { ...namespaces.eip155, accounts: [ACCOUNT] } },
@@ -116,8 +120,9 @@ describe.skipIf(!jwk)("Verify v4 App Signatures, live", () => {
     topic = (await approval()).topic;
     await acknowledged();
 
-    wallet.once("session_request", ({ id, topic, appMetadata }) => {
-      expect(appMetadata?.domain).toBe(domain);
+    expect(wallet.session.get(topic).peer.metadata.url).toBe(`https://${domain}`);
+    wallet.once("session_request", ({ id, topic, verifyContext }) => {
+      expect(verifyContext.verified.validation).toBe("VALID");
       void wallet.respond({ topic, response: { id, jsonrpc: "2.0", result: "0xsigned" } });
     });
     const result = await app.request({

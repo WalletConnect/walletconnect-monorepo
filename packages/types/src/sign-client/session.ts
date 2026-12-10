@@ -1,35 +1,11 @@
 import { RelayerTypes } from "../core/relayer.js";
 import { IStore } from "../core/store.js";
-import { Verify } from "../core/verify.js";
 import { SignClientTypes } from "./client.js";
 import { ProposalTypes } from "./proposal.js";
 import { AuthTypes } from "./auth.js";
 import { EngineTypes } from "./engine.js";
 export declare namespace SessionTypes {
   type Expiry = number;
-
-  /**
-   * A session peer's metadata. This type is shared by both sides: on the wallet side the app's
-   * self-asserted identity (`name`, `url`, `icons`) is never kept, and those fields are empty.
-   * A follow-up will split the wallet's session type.
-   */
-  interface PeerMetadata extends SignClientTypes.Metadata {
-    /**
-     * @deprecated For wallets: always empty. Wallets must use the session's `appMetadata`, never
-     * the app's own name. Apps still get the wallet's name here.
-     */
-    name: string;
-    /**
-     * @deprecated For wallets: always empty. Wallets must use `appMetadata.domain`. Apps still
-     * get the wallet's URL here.
-     */
-    url: string;
-    /**
-     * @deprecated For wallets: always empty. Wallets must use `appMetadata.icon`. Apps still get
-     * the wallet's icons here.
-     */
-    icons: string[];
-  }
 
   interface BaseNamespace {
     chains?: string[];
@@ -69,18 +45,13 @@ export declare namespace SessionTypes {
     peer: {
       publicKey: string;
       /**
-       * App side: the wallet's metadata. Wallet side: the app's `description` and `redirect`
-       * only; its `name`, `url` and `icons` are empty. Wallets must use `appMetadata`.
+       * App side: the wallet's metadata. Wallet side, Verify v4: the app's `name`, `url` and
+       * `icons` are what WalletConnect vouches for (empty without it), never what the app claimed;
+       * see `ProposalTypes.WalletStruct`.
        */
-      metadata: PeerMetadata;
+      metadata: SignClientTypes.Metadata;
     };
     authentication?: AuthTypes.Cacao[];
-    /**
-     * Wallet side: who the app is, from the proposal's `appMetadata`. On the wallet side,
-     * `peer.metadata` keeps only `description` and `redirect`: its `name`, `url` and `icons` are
-     * empty.
-     */
-    appMetadata?: Verify.AppMetadata;
     /**
      * Wallet side, Verify v4: the domain this session is pinned to, the first that signed on it
      * (the proposal's or authenticate request's App Signature `iss`, else the first accepted signed
