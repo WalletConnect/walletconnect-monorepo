@@ -57,6 +57,17 @@ export declare namespace RelayerTypes {
     attestation?: string;
   }
 
+  export interface RelaySignature {
+    token: string;
+    kid: string;
+    messageSha256: string;
+    /**
+     * Only VALID proves the relay signed the delivery; UNKNOWN, INVALID and an absent relaySignature mean not proven.
+     * kid is unauthenticated unless validation is VALID.
+     */
+    validation: "VALID" | "INVALID" | "UNKNOWN";
+  }
+
   export interface RpcUrlParams {
     protocol: string;
     version: number;

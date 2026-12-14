@@ -2,17 +2,21 @@ import { chacha20poly1305 } from "@noble/ciphers/chacha";
 import { hkdf } from "@noble/hashes/hkdf";
 import { randomBytes } from "@noble/hashes/utils";
 import { sha256 } from "@noble/hashes/sha256";
-import { x25519 } from "@noble/curves/ed25519";
+import { ed25519, x25519 } from "@noble/curves/ed25519";
 import { p256 } from "@noble/curves/p256";
-import { CryptoTypes } from "@walletconnect/types";
-import { decodeJWT } from "@walletconnect/relay-auth";
-import { concat, fromString, toString } from "uint8arrays";
+import { CryptoTypes, RelayerTypes } from "@walletconnect/types";
+import { decodeIss, decodeJWT } from "@walletconnect/relay-auth";
+import { concat, equals, fromString, toString } from "uint8arrays";
 
 export const BASE10 = "base10";
 export const BASE16 = "base16";
 export const BASE64 = "base64pad";
 export const BASE64URL = "base64url";
 export const UTF8 = "utf8";
+
+export const RELAY_DELIVERY_SIGNING_KIDS: readonly string[] = Object.freeze([
+  "did:key:z6MkwdkU7q6eSwhbLeZu7tpsjkUg4dAJF5qAXbq3VNhUzbz5",
+]);
 
 export const TYPE_0 = 0;
 export const TYPE_1 = 1;
@@ -254,4 +258,92 @@ export function verifyP256Jwt<T>(token: string, keyData: P256KeyDataType) {
 
   const data = decodeJWT(token) as unknown as { payload: T };
   return data.payload;
+}
+
+export interface RelayDeliverySignatureParams {
+  token: string;
+  trustedKids: readonly string[];
+  topic: string;
+  message: string;
+  attestation?: string;
+  publishedAt: number;
+  tag?: number;
+}
+
+const BASE64URL_NOPAD = /^[A-Za-z0-9_-]+$/;
+const DID_KEY = /^did:key:z[1-9A-HJ-NP-Za-km-z]{1,64}$/;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+const isWellFormed = (value: unknown) => typeof value === "string" && !LONE_SURROGATE.test(value);
+
+function decodeJsonObject(part: string): Record<string, unknown> {
+  const bytes = fromString(part, BASE64URL);
+  const text = toString(bytes, UTF8);
+  if (!equals(fromString(text, UTF8), bytes)) throw new Error("Invalid UTF-8");
+  const value = JSON.parse(text);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Not a JSON object");
+  }
+  return value;
+}
+
+/**
+ * Only VALID proves the relay signed the delivery; UNKNOWN and INVALID mean not proven.
+ * The returned kid is unauthenticated unless validation is VALID.
+ * Matches the Rust verifier on relay tokens; odd JSON signed by a trusted key may be judged differently.
+ */
+export function verifyRelayDeliverySignature(
+  params: RelayDeliverySignatureParams,
+): Pick<RelayerTypes.RelaySignature, "kid" | "validation"> {
+  let kid = "";
+  try {
+    const parts = params.token.split(".");
+    if (parts.length !== 3 || !parts.every((part) => BASE64URL_NOPAD.test(part))) {
+      return { kid, validation: "INVALID" };
+    }
+    const [header, payload, signature] = parts;
+    const { alg, typ, kid: headerKid, ...rest } = decodeJsonObject(header);
+    if (
+      typeof headerKid === "string" &&
+      (params.trustedKids.includes(headerKid) || DID_KEY.test(headerKid))
+    ) {
+      kid = headerKid;
+    }
+    if (
+      "crit" in rest ||
+      typeof headerKid !== "string" ||
+      alg !== "EdDSA" ||
+      typ !== "wc-delivery+jwt"
+    ) {
+      return { kid, validation: "INVALID" };
+    }
+    if (!params.trustedKids.includes(headerKid)) return { kid, validation: "UNKNOWN" };
+    const signatureBytes = fromString(signature, BASE64URL);
+    const verified =
+      !ed25519.ExtendedPoint.fromHex(signatureBytes.subarray(0, 32)).isSmallOrder() &&
+      ed25519.verify(signatureBytes, fromString(`${header}.${payload}`, UTF8), decodeIss(kid), {
+        zip215: false,
+      });
+    const claims = decodeJsonObject(payload);
+    const { attestation } = params;
+    const attestationSha256 = attestation === undefined ? undefined : hashMessage(attestation);
+    const valid =
+      verified &&
+      (attestation === undefined || isWellFormed(attestation)) &&
+      isWellFormed(params.message) &&
+      isWellFormed(claims.topic) &&
+      claims.topic === params.topic &&
+      claims.messageSha256 === hashMessage(params.message) &&
+      (claims.attestationSha256 ?? undefined) === attestationSha256 &&
+      Number.isSafeInteger(claims.publishedAt) &&
+      claims.publishedAt === params.publishedAt &&
+      Number.isSafeInteger(claims.tag) &&
+      (claims.tag as number) >= 0 &&
+      (claims.tag as number) <= 0xffffffff &&
+      claims.tag === (params.tag ?? 0) &&
+      Number.isSafeInteger(claims.iat);
+    return { kid, validation: valid ? "VALID" : "INVALID" };
+  } catch {
+    return { kid, validation: "INVALID" };
+  }
 }
