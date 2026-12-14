@@ -181,7 +181,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
     });
   });
 
-  it("fills the deprecated verifyContext from the identity", () => {
+  it("fills verifyContext from the identity", () => {
     expect(verifyContextOf(check(signed())!.identity)).toEqual({
       verified: {
         origin: `https://${DOMAIN}`,

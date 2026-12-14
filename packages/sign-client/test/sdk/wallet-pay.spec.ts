@@ -58,7 +58,7 @@ describe("Authenticated Sessions", () => {
           // an unsigned app: no verified name, url or icons, and never its own
           expect(payload.params.proposer.metadata.name).to.eq("");
           expect(payload.params.proposer.metadata.url).to.eq("");
-          // the deprecated verifyContext, filled from Verify v4
+          // verifyContext, filled from Verify v4
           expect(payload.verifyContext.verified.validation).to.eq("UNKNOWN");
           expect(payload.verifyContext.verified.origin).to.eq("");
 

@@ -4,9 +4,9 @@ import { ICore } from "./core.js";
 
 export declare namespace Verify {
   /**
-   * @deprecated Will be removed in a future release. What a wallet knows about who sent a
-   * proposal or request: since Verify v4, filled from the app's App Signature and WalletConnect's
-   * signed statement, no longer from the Verify v2/v3 attestation:
+   * What a wallet knows about who sent a proposal or request; read `isScam` here. Since Verify v4,
+   * filled from the app's App Signature and WalletConnect's signed statement, no longer from the
+   * Verify v2/v3 attestation:
    * - `validation`: `VALID` when the statement established the app's domain, else `UNKNOWN`. Never
    *   `INVALID`: a message whose App Signature is for another message is dropped, never shown.
    * - `origin`: `https://` and that verified domain, else "".

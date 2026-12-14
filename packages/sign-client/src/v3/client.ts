@@ -59,7 +59,7 @@ interface V3Proposal {
   expiresAt: number;
   verifyContext?: V3VerifyContext;
 }
-/** The v3 SDK's deprecated verify context, filled from Verify v4. */
+/** The v3 SDK's verify context, filled from Verify v4. */
 interface V3VerifyContext {
   origin?: string;
   validation: Verify.Context["verified"]["validation"];

@@ -35,8 +35,8 @@ export interface AppIdentity {
 }
 
 /**
- * The deprecated `verifyContext` wallets got before Verify v4, filled from Verify v4 so existing
- * wallet code keeps working:
+ * The `verifyContext` wallets got before Verify v4, now filled from Verify v4 so existing wallet
+ * code keeps working:
  * - `validation`: `VALID` when WalletConnect's statement established the app's domain, else
  *   `UNKNOWN`. Never `INVALID`: a message whose signature is for another message is dropped, never
  *   shown.

@@ -67,7 +67,7 @@ describe("SignClient over both protocols: v3 to v3", () => {
     });
     expect(params.pairingTopic).toBe(pairing.topic);
     expect(params).not.toHaveProperty("appMetadata");
-    // the deprecated verifyContext, filled from Verify v4: an unsigned app is UNKNOWN
+    // verifyContext, filled from Verify v4: an unsigned app is UNKNOWN
     expect(verifyContext.verified).toMatchObject({
       origin: "",
       validation: "UNKNOWN",

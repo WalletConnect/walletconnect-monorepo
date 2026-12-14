@@ -4,7 +4,7 @@
 "@walletconnect/core": minor
 ---
 
-**Breaking: Verify v4.** Wallets see the app's verified identity in its usual metadata, and never its self-asserted name, url or icons. `verifyContext` stays, deprecated, filled from Verify v4.
+**Breaking: Verify v4.** Wallets see the app's verified identity in its usual metadata, and never its self-asserted name, url or icons. `verifyContext` stays, filled from Verify v4.
 
 - **The app's metadata keeps its shape** (`name`, `description`, `url`, `icons`, `redirect?`, `verifyUrl?`) on `session_proposal`'s `params.proposer.metadata`, `session_authenticate`'s `params.requester.metadata`, and a wallet's sessions (`peer.metadata`), stored proposals, authenticate requests and pairings. On the wallet side:
   - `url` is `https://` and the domain the app's App Signature was verified for, from WalletConnect's signed statement (always ASCII: punycode, never Unicode); `name` and `icons` are the name and icon WalletConnect reviewed (Business verified).
@@ -12,7 +12,7 @@
   - `description`, `redirect` and `verifyUrl` stay the app's own. `metadata.verifyUrl` is `@deprecated`.
   - A session whose proposal was unsigned takes the identity of the request that pins it.
   - **Sign v3:** the statement is the Relay's `appMetadata.statement`, used once the SDK checked it, that the app's signature is for that message, and that it's by the statement key its `kid` names (the RFC 7638 thumbprint of one of the statement's keys; any other `kid` gives no identity). **Sign v2:** the same, when the Relay delivers `appMetadata` (`message_v2.received` or `irn_subscription` data), mismatch included.
-- **`verifyContext` is `@deprecated`** and will be removed in a future release. It stays on `session_proposal`, `session_request`, `session_authenticate`, pending session requests and pending authenticate requests, filled from Verify v4:
+- **`verifyContext` stays** on `session_proposal`, `session_request`, `session_authenticate`, pending session requests and pending authenticate requests, filled from Verify v4:
   - `validation`: `VALID` when the statement established the app's domain, else `UNKNOWN`. Never `INVALID`.
   - `origin`: `https://` and that domain, else `""`.
   - `isScam`: the statement's or the Relay's scam flag.
