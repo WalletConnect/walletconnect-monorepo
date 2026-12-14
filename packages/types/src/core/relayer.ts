@@ -55,6 +55,8 @@ export declare namespace RelayerTypes {
     publishedAt: number;
     transportType?: TransportType;
     attestation?: string;
+    signature?: string;
+    tag?: number;
   }
 
   export interface RelaySignature {
