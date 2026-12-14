@@ -2,28 +2,32 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifyAppSignature } from "./jwt.js";
 import {
+  didDocument,
+  didDocumentKeys,
+  didJsonUrl,
   generateAppSignatureKey,
   txtRecordName,
   txtRecordValue,
-  wellKnownDocument,
-  wellKnownUrl,
 } from "./keys.js";
 
 const USAGE = `wc-app-signature: keys and domain set-up for Verify v4 App Signatures
 
-  wc-app-signature keygen [--kid <kid>] [--out <dir>]
-      A new P-384 key (ES384). With --out, writes <dir>/<kid>.private.jwk.json (mode 600) and
-      <dir>/<kid>.public.jwk.json; without, prints both. Keep the private one secret.
+  wc-app-signature keygen [--out <dir>]
+      A new P-384 key (ES384), named (kid) by its RFC 7638 thumbprint. With --out, writes
+      <dir>/<kid>.private.jwk.json (mode 600) and <dir>/<kid>.public.jwk.json; without, prints
+      both. Keep the private one secret.
 
-  wc-app-signature document --org <verification id> [--org …] [--project <id> …]
-                            [--out <file>] [--domain <domain>] <public JWK file>…
-      The /.well-known/wc-domain-verify.json document for the keys (each file a public JWK,
-      or a document whose keys to keep). With --out, writes it and prints its TXT record.
+  wc-app-signature document --domain <domain> --org <verification id> [--org …]
+                            [--project <verification id> …] [--out <file>] <public key file>…
+      The domain's /.well-known/did.json (did:web) for the keys (each file a public JWK, or a
+      did.json whose App Signature keys to keep). With --out, writes it and prints its
+      _did TXT record.
 
-  wc-app-signature txt <document file> [--domain <domain>]
-      The TXT record value for the document exactly as it will be served.
+  wc-app-signature txt <did.json file> [--did <did:webvh DID>]
+      The _did.<domain> TXT record for the document: v=did1, its DID and h, the hash of the
+      document's JCS form. --did names a did:webvh DID from its alsoKnownAs instead.
 
-  wc-app-signature verify <jwt> --domain <domain> --keys <document or JWK file>
+  wc-app-signature verify <jwt> --domain <domain> --keys <did.json or JWK file>
                           [--request-json <file>] [--cnx <cnx>] [--origin <origin>]
       Checks a JWT the way the Relay does, and prints why it would refuse it.
 `;
@@ -59,10 +63,10 @@ function readJson(file: string): any {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
-/** The public keys in a file: a JWK, or a document's `keys`. */
+/** The public keys in a file: a JWK, or a did.json's App Signature keys. */
 function keysIn(file: string): any[] {
   const json = readJson(file);
-  if (Array.isArray(json?.keys)) return json.keys;
+  if (json && typeof json === "object" && "assertionMethod" in json) return didDocumentKeys(json);
   if (json && typeof json === "object" && "d" in json) {
     throw new Error(`${file} holds a private key: pass its public JWK`);
   }
@@ -78,7 +82,7 @@ export function run(argv: string[]): number {
   const args = parse(rest);
   switch (command) {
     case "keygen": {
-      const key = generateAppSignatureKey({ kid: one(args, "kid") });
+      const key = generateAppSignatureKey();
       const dir = one(args, "out");
       if (dir) {
         const priv = join(dir, `${key.kid}.private.jwk.json`);
@@ -89,37 +93,40 @@ export function run(argv: string[]): number {
       } else {
         print(
           `# kid\n${key.kid}\n\n# Private JWK: for the signing backend only (a secret manager)\n` +
-            `${JSON.stringify(key.privateJwk)}\n\n# Public JWK: for wc-domain-verify.json\n` +
+            `${JSON.stringify(key.privateJwk)}\n\n# Public JWK: for did.json (wc-app-signature document)\n` +
             `${JSON.stringify(key.publicJwk, null, 2)}`,
         );
       }
       return 0;
     }
     case "document": {
-      const doc = wellKnownDocument({
+      const domain = one(args, "domain");
+      if (!domain) throw new Error("document --domain <domain> is required: it's the DID");
+      const doc = didDocument({
+        domain,
         allowedOrganizations: args.flags.org ?? [],
         ...(args.flags.project && { allowedProjects: args.flags.project }),
         keys: args.positional.flatMap(keysIn),
       });
       const file = one(args, "out");
-      const domain = one(args, "domain");
       if (!file) {
         process.stdout.write(doc);
         return 0;
       }
       writeFileSync(file, doc);
       print(
-        `wrote ${file}${domain ? `: serve it at ${wellKnownUrl(domain)}` : ""}, byte for byte\n` +
-          `TXT ${domain ? txtRecordName(domain) : "_wc_domain_verify.<domain>"}: ${txtRecordValue(doc)}`,
+        `wrote ${file}: serve it at ${didJsonUrl(domain)}\n` +
+          `${txtRecordName(domain)}. TXT "${txtRecordValue(doc)}"`,
       );
       return 0;
     }
     case "txt": {
       const [file] = args.positional;
-      if (!file) throw new Error("txt <document file>");
-      const value = txtRecordValue(readFileSync(file));
-      const domain = one(args, "domain");
-      print(domain ? `${txtRecordName(domain)}. TXT "${value}"` : value);
+      if (!file) throw new Error("txt <did.json file>");
+      const doc = readJson(file);
+      const value = txtRecordValue(doc, { did: one(args, "did") });
+      const domain = String(doc.id).slice("did:web:".length);
+      print(`${txtRecordName(domain)}. TXT "${value}"`);
       return 0;
     }
     case "verify": {

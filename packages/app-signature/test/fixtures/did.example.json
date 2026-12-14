@@ -1,0 +1,38 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1"
+  ],
+  "id": "did:web:example.com",
+  "verificationMethod": [
+    {
+      "id": "did:web:example.com#xEaWvcEI5G1vWtABCVLS6uD4LF7KZS17AKnr4fGixEw",
+      "type": "JsonWebKey",
+      "controller": "did:web:example.com",
+      "publicKeyJwk": {
+        "kty": "EC",
+        "crv": "P-384",
+        "x": "smkzCAW5JlRvWPCz5lM2qRgryrjzU4UB7uo5dgv28_jiP212rkdK2hXLFyjQTIJe",
+        "y": "juM2lwEVUFpuUhX4bfCJ0-kVINx672_J6auXVHF4BPAF35APQMaYZX-AqrLGNaIW",
+        "alg": "ES384",
+        "use": "sig"
+      }
+    }
+  ],
+  "assertionMethod": [
+    "did:web:example.com#xEaWvcEI5G1vWtABCVLS6uD4LF7KZS17AKnr4fGixEw"
+  ],
+  "service": [
+    {
+      "id": "did:web:example.com#walletconnect",
+      "type": "WalletConnectVerify",
+      "serviceEndpoint": {
+        "allowed_organizations": [
+          "wc_domain_verification_organization_example"
+        ],
+        "allowed_projects": [
+          "wc_domain_verification_project_0123456789abcdef0123456789abcdef"
+        ]
+      }
+    }
+  ]
+}

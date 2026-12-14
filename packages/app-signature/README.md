@@ -5,7 +5,7 @@ Sign your app's WalletConnect requests on your backend, so wallets show your ver
 This package is the backend half:
 
 - **A signer** that checks each request before it signs it. It runs your policy, binds the signature to its connection, never signs for another domain, and signs nothing without a signed-in user.
-- **Key tools:** generating a key, writing `/.well-known/wc-domain-verify.json`, and computing its DNS TXT record. You can use them as functions or as the `wc-app-signature` CLI.
+- **Key tools:** generating a key, writing the domain's `/.well-known/did.json` (a did:web DID document), and computing its `_did` DNS TXT record. You can use them as functions or as the `wc-app-signature` CLI.
 - **A verifier** that checks a signature the way the Relay does and gives the Relay's reason codes. Use it in tests and when troubleshooting.
 
 It runs on Node 18 or later, with no runtime dependencies: it uses `node:crypto`. Keys can be local or in a KMS, through a callback.
@@ -28,11 +28,11 @@ Today a wallet learns who an app is from the app's own metadata, which any site 
 1. Your app's frontend asks your backend to sign each outgoing WalletConnect message. The SDK does this through a callback you provide.
 2. Your backend checks the message against your policy and signs it with your domain's private key. The result is a short-lived ES384 JWT (ECDSA on P-384 with SHA-384; ES256 is refused):
 
-   | Claim | Value |
-   |---|---|
-   | `iss` | Your domain, a bare lowercase hostname such as `app.example.com` (punycode for non-ASCII names) |
-   | `sub` | base64url (no padding) SHA-256 of the message's exact plaintext bytes (`requestJson`) |
-   | `exp` | Unix seconds. The helper's default is 2 minutes. The Relay accepts at most 10 minutes ahead, and 60 s after expiry for clock skew |
+   | Claim | Value                                                                                                                                                                                          |
+   | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `iss` | Your domain, a bare lowercase hostname such as `app.example.com` (punycode for non-ASCII names)                                                                                                |
+   | `sub` | base64url (no padding) SHA-256 of the message's exact plaintext bytes (`requestJson`)                                                                                                          |
+   | `exp` | Unix seconds. The helper's default is 2 minutes. The Relay accepts at most 10 minutes ahead, and 60 s after expiry for clock skew                                                              |
    | `cnx` | Sign v3 only: the connection the message is for, so the signature can't be replayed on another connection. A message's decimal `connectionId`, or for the connection request, its `bindingPub` |
 
 3. The Relay checks the JWT against the public keys your domain published, which WalletConnect verified. It then hands the wallet your verified identity, as a statement WalletConnect signed.
@@ -45,40 +45,38 @@ Today a wallet learns who an app is from the app's own metadata, which any site 
 ### 1. Make a key
 
 ```bash
-npx wc-app-signature keygen --kid 2026-12 --out ./keys
-# kid: 2026-12
-# private key (secret): keys/2026-12.private.jwk.json
-# public key: keys/2026-12.public.jwk.json
+npx wc-app-signature keygen --out ./keys
+# kid: xEaWvcEI5G1vWtABCVLS6uD4LF7KZS17AKnr4fGixEw
+# private key (secret): keys/xEaW….private.jwk.json
+# public key: keys/xEaW….public.jwk.json
 ```
 
-Or in code: `generateAppSignatureKey({ kid: "2026-12" })`. Put the private JWK in your secret manager and give it only to the signing backend, never to a frontend. Use one key per environment, and give each key a `kid` you can recognise later. That `kid` only names the key in your document: every App Signature's header `kid` is the key's RFC 7638 thumbprint (`jwkThumbprint(publicJwk)`), which the signer sets itself, and wallets and the Relay refuse any other.
+Or in code: `generateAppSignatureKey()`. Put the private JWK in your secret manager and give it only to the signing backend, never to a frontend. Use one key per environment. A key is named by its RFC 7638 thumbprint (`jwkThumbprint(publicJwk)`): it's every App Signature's header `kid`, which the signer sets itself and wallets and the Relay require, and the fragment of the key's verification method in `did.json`.
 
 To keep the key in a KMS instead (AWS KMS `ECC_NIST_P384`, Google Cloud KMS `EC_SIGN_P384_SHA384`, Azure Key Vault `P-384`), create it there and export its public key as a JWK (`publicJwkOf(createPublicKey(pem))`).
 
-### 2. Publish the document and its TXT record
+### 2. Publish did.json and its TXT record
 
-In the WalletConnect Dashboard, open your project's **Domain verification** page. The domain must already be on the project's domain allowlist. Copy your organisation's verification ID, `wc_domain_verification_organization_…`. Then write the document:
+In the WalletConnect Dashboard, open your project's **Domain verification** page. The domain must already be on the project's domain allowlist. Copy your organisation's verification ID, `wc_domain_verification_organization_…`. Then write the domain's DID document:
 
 ```bash
 npx wc-app-signature document \
-  --org wc_domain_verification_organization_0123… \
-  --domain app.example.com --out wc-domain-verify.json \
-  keys/2026-12.public.jwk.json
-# wrote wc-domain-verify.json: serve it at https://app.example.com/.well-known/wc-domain-verify.json, byte for byte
-# TXT _wc_domain_verify.app.example.com: sha256=4bW…
+  --domain app.example.com --org wc_domain_verification_organization_0123… \
+  --out did.json keys/xEaW….public.jwk.json
+# wrote did.json: serve it at https://app.example.com/.well-known/did.json
+# _did.app.example.com. TXT "v=did1; did=did:web:app.example.com; h=zQm…"
 ```
 
-- Serve the file at `https://<domain>/.well-known/wc-domain-verify.json` with a `200`, exactly as written. The TXT record is the hash of its bytes, so any change to the file, even whitespace, needs a new TXT record.
-- Add the TXT record `_wc_domain_verify.<domain>`, with the value `sha256=<hash>`. `npx wc-app-signature txt wc-domain-verify.json --domain app.example.com` prints it again.
-- The document is `{ allowed_organizations, allowed_projects?, keys }`:
-  - Up to 32 organisations. If another organisation already lists the domain, keep its ID.
-  - Optionally, up to 256 project IDs.
-  - Up to 16 public P-384 JWKs (`"kty": "EC"`, `"crv": "P-384"`, `"alg": "ES384"` if `alg` is set). P-256 keys are refused. A key with a private member (`d`) makes WalletConnect refuse the whole document.
-- You need both the file and the TXT record, at the first check and at every re-check. Changing what the domain vouches for then takes both your web host and your DNS.
+- Serve the file at `https://<domain>/.well-known/did.json` with a `200`. It's the domain's did:web DID document (`did:web:<domain>`):
+  - Each public key is a `JsonWebKey` verification method, `did:web:<domain>#<thumbprint>`, listed in `assertionMethod`. Up to 16 public P-384 JWKs (`"kty": "EC"`, `"crv": "P-384"`, `"alg": "ES384"`). P-256 keys are refused. A key with a private member (`d`) makes WalletConnect refuse the whole document. Verification methods that `assertionMethod` doesn't list aren't App Signature keys, so the document can carry other keys too.
+  - One `WalletConnectVerify` service, whose `serviceEndpoint` is `{ allowed_organizations, allowed_projects? }`: up to 32 organisations (if another organisation already lists the domain, keep its ID) and, optionally, up to 256 project verification IDs.
+- Add the TXT record `_did.<domain>`, with the value `v=did1; did=did:web:<domain>; h=<hash>`. `h` is the multibase (base58btc) sha2-256 multihash of the document's JCS form (RFC 8785), so re-formatting or minifying the file doesn't change it, but any change to its content needs a new `h`. `npx wc-app-signature txt did.json` prints the record again.
+- You need both the file and the TXT record, at the first check and at every re-check. Changing what the domain vouches for then takes both your web host and your DNS. While you rotate, you can keep more than one `_did` record: any one that matches is enough.
+- **did:webvh (optional).** If the domain also has a did:webvh DID, publish its log at `/.well-known/did.jsonl`, make `did.json` its parallel did:web document (with the did:webvh DID in `alsoKnownAs`), and name the did:webvh DID in the TXT record: `npx wc-app-signature txt did.json --did did:webvh:<SCID>:<domain>`. WalletConnect then also verifies the log and checks that its latest state matches `did.json`.
 
 ### 3. Add the domain in the Dashboard, then wait 24 hours
 
-On the **Domain verification** page, click **Refresh** for the domain. WalletConnect reads the document and the TXT record. Your organisation's join and each new key then start a **24-hour hold**:
+On the **Domain verification** page, click **Refresh** for the domain. WalletConnect reads `did.json` and the TXT record. Your organisation's join and each new key then start a **24-hour hold**:
 
 - During the hold, WalletConnect reads the document again at three random times, one in each 8-hour slice, and once more at the end. Every read must still name your organisation and list the key. If one doesn't, the hold is cancelled and you have to refresh again.
 - This stops someone who controls your DNS or hosting for a moment from adding their own key.
@@ -110,7 +108,10 @@ const signer = createAppSigner<{ userId: string }>({
     chains: ["eip155:1", "eip155:8453"],
     methods: {
       personal_sign: true,
-      eth_signTypedData_v4: typedDataRule({ primaryTypes: ["Order"], verifyingContracts: [EXCHANGE] }),
+      eth_signTypedData_v4: typedDataRule({
+        primaryTypes: ["Order"],
+        verifyingContracts: [EXCHANGE],
+      }),
       eth_sendTransaction: evmTransactionRule({ contracts: [EXCHANGE, VAULT] }),
     },
   }),
@@ -137,13 +138,13 @@ Every refusal comes with a `reason`. If you'd rather not use `handleSignRequest`
 
 What the signer checks before your policy runs:
 
-| Check | Why |
-|---|---|
-| `user` is set | The signer signs nothing for anonymous callers. A script anywhere could otherwise get your identity on its requests |
-| The domain is the signer's (`domain`, or one of several) and the `Origin` of the call is that domain | It never signs for a domain the key isn't for, and a page on another site can't use the endpoint |
-| `requestJson` is a JSON-RPC message, at most 256 KiB | The policy sees the very bytes `sub` hashes. Never sign a separately supplied object |
-| `cnx` has the right shape | A `connectionId` for messages, and a `bindingPub` for `wc_sessionCreate`, which needs one. Set `requireConnection: true` to sign Sign v3 only |
-| `wc_sessionAuthenticate`'s `authPayload.domain` is the signer's domain | A sign-in request for another site never carries your name |
+| Check                                                                                                | Why                                                                                                                                           |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user` is set                                                                                        | The signer signs nothing for anonymous callers. A script anywhere could otherwise get your identity on its requests                           |
+| The domain is the signer's (`domain`, or one of several) and the `Origin` of the call is that domain | It never signs for a domain the key isn't for, and a page on another site can't use the endpoint                                              |
+| `requestJson` is a JSON-RPC message, at most 256 KiB                                                 | The policy sees the very bytes `sub` hashes. Never sign a separately supplied object                                                          |
+| `cnx` has the right shape                                                                            | A `connectionId` for messages, and a `bindingPub` for `wc_sessionCreate`, which needs one. Set `requireConnection: true` to sign Sign v3 only |
+| `wc_sessionAuthenticate`'s `authPayload.domain` is the signer's domain                               | A sign-in request for another site never carries your name                                                                                    |
 
 Options:
 
@@ -160,9 +161,16 @@ const signer = createAppSigner({
   domain: "app.example.com",
   key: {
     sign: async (input) =>
-      (await kms.send(new SignCommand({
-        KeyId: KEY_ARN, Message: input, MessageType: "RAW", SigningAlgorithm: "ECDSA_SHA_384",
-      }))).Signature!,
+      (
+        await kms.send(
+          new SignCommand({
+            KeyId: KEY_ARN,
+            Message: input,
+            MessageType: "RAW",
+            SigningAlgorithm: "ECDSA_SHA_384",
+          }),
+        )
+      ).Signature!,
     publicJwk: PUBLIC_JWK, // required: the header kid is its thumbprint, and each signature is checked against it
   },
   policy,
@@ -196,10 +204,10 @@ Signing connection requests for anyone is possible with your own policy (`(ctx) 
 
 **What the SDK asks you to sign:**
 
-| Protocol | Messages |
-|---|---|
-| Sign v3 | **Every** message the app sends: `wc_sessionCreate` (the connection request), `wc_sessionRequest`, `wc_sessionPing`, `wc_sessionExtend`, and JSON-RPC responses (no `method`), e.g. to a wallet's ping or event |
-| Sign v2 | `wc_sessionPropose` (including the fallback offer next to a v3 request), `wc_sessionRequest` and `wc_sessionAuthenticate`, with no `cnx` |
+| Protocol | Messages                                                                                                                                                                                                        |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign v3  | **Every** message the app sends: `wc_sessionCreate` (the connection request), `wc_sessionRequest`, `wc_sessionPing`, `wc_sessionExtend`, and JSON-RPC responses (no `method`), e.g. to a wallet's ping or event |
+| Sign v2  | `wc_sessionPropose` (including the fallback offer next to a v3 request), `wc_sessionRequest` and `wc_sessionAuthenticate`, with no `cnx`                                                                        |
 
 `basicPolicy` signs connections, `wc_sessionPing`, `wc_sessionExtend` and responses by default (`connect`, `sessionMethods`, `responses`), and `wc_sessionRequest` only for `methods`.
 
@@ -242,12 +250,18 @@ const client = await SignClient.init({
   ```ts
   createAppKit({ projectId, networks, metadata, appSignature: { callback } }); // AppKit
   await UniversalProvider.init({ projectId, metadata, appSignature: { callback } });
-  await EthereumProvider.init({ projectId, optionalChains, showQrModal, appSignature: { callback } });
+  await EthereumProvider.init({
+    projectId,
+    optionalChains,
+    showQrModal,
+    appSignature: { callback },
+  });
   ```
 
   `callback` is the one above. The option is ignored when you pass your own `client` (or AppKit's `universalProvider`): set it on that client instead. Needs a release with the option ([WalletConnect/walletconnect-monorepo#7399](https://github.com/WalletConnect/walletconnect-monorepo/pull/7399), [reown-com/appkit#5855](https://github.com/reown-com/appkit/pull/5855)).
 
   **Older versions without the option:** start a `SignClient` with `appSignature` as above and pass it as `UniversalProvider.init({ client })` or `EthereumProvider.init({ client })`. With AppKit, pass that provider as AppKit's `universalProvider` option, in AppKit versions that accept one. This path is untested in the proof of concept.
+
 - **Native apps** (Swift, Kotlin, React Native) send no `Origin`, which the Relay allows. Their callback calls the same backend, with the user's app session as the credential.
 
 ## Require App Signatures
@@ -273,7 +287,7 @@ Turn the requirement on once every frontend that talks to WalletConnect from you
 
 Rotate without downtime by overlapping the keys:
 
-1. **Add** the new key next to the old one: `wc-app-signature document … old.public.jwk.json new.public.jwk.json --out wc-domain-verify.json`. Publish the file and its new TXT value, then click **Refresh**. The new key starts its 24-hour hold, and the old one keeps working.
+1. **Add** the new key next to the old one: `wc-app-signature document … old.public.jwk.json new.public.jwk.json --out did.json`. Publish the file and its new TXT record, then click **Refresh**. The new key starts its 24-hour hold, and the old one keeps working.
 2. **Wait** for the hold to end. The Dashboard shows the key as active. Keep both the file and the TXT record in place the whole time: a read that doesn't list the new key cancels its hold.
 3. **Switch** the backend to the new private key (its signatures carry its own thumbprint as `kid`).
 4. **Remove** the old key: publish the document without it, publish the new TXT value, and click **Refresh** right away. Your own refresh drops the key at once.
@@ -297,30 +311,30 @@ Rotate without downtime by overlapping the keys:
 
 You get these on `POST /v3/...` as `403 { "error": …, "reason"? }`, on Sign v2 publishes as the same codes, and in the SDK as `AppSignatureRefusedError` (`code`, `reason`):
 
-| `error` | Meaning | Fix |
-|---|---|---|
-| `invalid_app_signature` | The signature was present, but didn't check out. `reason` says why: see below | |
+| `error`                  | Meaning                                                                                                                                           | Fix                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `invalid_app_signature`  | The signature was present, but didn't check out. `reason` says why: see below                                                                     |                                                                                              |
 | `app_signature_required` | Unsigned, from a page on a domain that requires signatures. A connection request is refused only with "Connection requests must be signed too" on | Pass `appSignature` to the SDK. The user may be signed out, so the client started without it |
-| `app_signature_pinned` | The session was signed before, and this message isn't, or is signed by another domain | Keep the callback on for the session's whole life. Sign every frontend on the same domain |
-| `domain_blocked` | The domain is blocked: an emergency block, or WalletConnect's doubt block after a re-check | See [Resume](#emergencies-a-leaked-key-a-hijacked-domain) |
+| `app_signature_pinned`   | The session was signed before, and this message isn't, or is signed by another domain                                                             | Keep the callback on for the session's whole life. Sign every frontend on the same domain    |
+| `domain_blocked`         | The domain is blocked: an emergency block, or WalletConnect's doubt block after a re-check                                                        | See [Resume](#emergencies-a-leaked-key-a-hijacked-domain)                                    |
 
-`invalid_app_signature` reasons. Run `npx wc-app-signature verify <jwt> --domain <d> --keys wc-domain-verify.json [--request-json f] [--cnx c] [--origin o]`, or call `verifyAppSignature()`, to reproduce one locally:
+`invalid_app_signature` reasons. Run `npx wc-app-signature verify <jwt> --domain <d> --keys did.json [--request-json f] [--cnx c] [--origin o]`, or call `verifyAppSignature()`, to reproduce one locally:
 
-| `reason` | Cause |
-|---|---|
-| `malformed` | Not a compact JWS, missing or mistyped `iss`, `sub` or `exp`, or longer than 4 KiB |
-| `unsupported_alg` | `alg` isn't `ES384` (ES256 included) |
-| `invalid_iss` | `iss` isn't a bare lowercase hostname: no scheme, port, path, uppercase or Unicode |
-| `expired` | `exp` passed more than 60 s ago. Check the backend's clock |
-| `exp_too_far` | `exp` is more than 10 minutes ahead. Use a shorter lifetime, or fix the clock |
-| `origin_mismatch` | The page's `Origin` host isn't `iss`. For example, a page on `www.example.com` signs as `example.com`: sign for the host the page runs on |
-| `sub_mismatch` | `sub` isn't the hash of the message. Hash `requestJson` exactly as received, never a re-serialised object |
-| `connection_mismatch` | `cnx` is missing, or names another connection. Copy the SDK's `cnx` verbatim |
-| `domain_not_in_organization` | `iss` isn't a verified domain of the project's organisation. Is the domain verified, and is the project in that organisation? |
-| `missing_kid` | The header has no `kid`. It must be the signing key's RFC 7638 thumbprint |
-| `unknown_key` | The header's `kid` isn't the RFC 7638 thumbprint of a published key (the key's name in the document doesn't count), or the domain has no key. Sign with the helper, or set `kid` to `jwkThumbprint(publicJwk)` |
-| `key_not_yet_valid` | The key is still in its 24-hour hold |
-| `bad_signature` | No matching key verifies it: the wrong private key, or a KMS returning the wrong format |
+| `reason`                     | Cause                                                                                                                                                                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `malformed`                  | Not a compact JWS, missing or mistyped `iss`, `sub` or `exp`, or longer than 4 KiB                                                                                                                                                             |
+| `unsupported_alg`            | `alg` isn't `ES384` (ES256 included)                                                                                                                                                                                                           |
+| `invalid_iss`                | `iss` isn't a bare lowercase hostname: no scheme, port, path, uppercase or Unicode                                                                                                                                                             |
+| `expired`                    | `exp` passed more than 60 s ago. Check the backend's clock                                                                                                                                                                                     |
+| `exp_too_far`                | `exp` is more than 10 minutes ahead. Use a shorter lifetime, or fix the clock                                                                                                                                                                  |
+| `origin_mismatch`            | The page's `Origin` host isn't `iss`. For example, a page on `www.example.com` signs as `example.com`: sign for the host the page runs on                                                                                                      |
+| `sub_mismatch`               | `sub` isn't the hash of the message. Hash `requestJson` exactly as received, never a re-serialised object                                                                                                                                      |
+| `connection_mismatch`        | `cnx` is missing, or names another connection. Copy the SDK's `cnx` verbatim                                                                                                                                                                   |
+| `domain_not_in_organization` | `iss` isn't a verified domain of the project's organisation. Is the domain verified, and is the project in that organisation?                                                                                                                  |
+| `missing_kid`                | The header has no `kid`. It must be the signing key's RFC 7638 thumbprint                                                                                                                                                                      |
+| `unknown_key`                | The header's `kid` isn't the RFC 7638 thumbprint of a published key (the verification method's fragment doesn't count, if it isn't the thumbprint), or the domain has no key. Sign with the helper, or set `kid` to `jwkThumbprint(publicJwk)` |
+| `key_not_yet_valid`          | The key is still in its 24-hour hold                                                                                                                                                                                                           |
+| `bad_signature`              | No matching key verifies it: the wrong private key, or a KMS returning the wrong format                                                                                                                                                        |
 
 ### The wallet dropped the request
 
@@ -341,15 +355,15 @@ The wallet SDK may report why: it logs a warning and emits `app_statement_invali
 
 ### Refresh errors (Dashboard)
 
-| Code | Fix |
-|---|---|
-| `document_not_found` | `https://<domain>/.well-known/wc-domain-verify.json` must answer `200` |
-| `txt_missing` | Add the TXT record at `_wc_domain_verify.<domain>`, and wait for DNS to propagate |
-| `txt_mismatch` | The TXT value isn't the hash of the bytes served. Your host may re-format or compress the file differently: hash what it serves (`curl -s https://<domain>/.well-known/wc-domain-verify.json \| npx wc-app-signature txt /dev/stdin`) |
-| `invalid_document` | Something other than the keys is malformed: an organisation ID's form, or the limits |
-| `invalid_keys` | A key isn't a P-384 public JWK, has a private member, or a `kid` names two keys |
-| `organization_not_allowed` | Your organisation's verification ID isn't in `allowed_organizations` |
-| `domain_flagged` | WalletConnect flags the domain as a scam or look-alike. Its first verification waits for review |
+| Code                       | Fix                                                                                                                                                                                                                                           |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `document_not_found`       | `https://<domain>/.well-known/did.json` must answer `200`                                                                                                                                                                                     |
+| `txt_missing`              | Add the TXT record at `_did.<domain>` (`v=did1; did=…; h=…`), and wait for DNS to propagate                                                                                                                                                   |
+| `txt_mismatch`             | No `_did` record's `h` is the hash of the document served, or it has no `h`, or its DID isn't the domain's. Hash what your host serves: `curl -s https://<domain>/.well-known/did.json > served.json && npx wc-app-signature txt served.json` |
+| `invalid_document`         | Something other than the keys is malformed: the `id` isn't `did:web:<domain>`, there isn't exactly one `WalletConnectVerify` service, an `assertionMethod` reference names nothing, an organisation ID's form, or the limits                  |
+| `invalid_keys`             | A key isn't a P-384 public JWK, has a private member, or a fragment names two keys                                                                                                                                                            |
+| `organization_not_allowed` | Your organisation's verification ID isn't in `allowed_organizations`                                                                                                                                                                          |
+| `domain_flagged`           | WalletConnect flags the domain as a scam or look-alike. Its first verification waits for review                                                                                                                                               |
 
 ### The signer refused (your backend)
 
@@ -366,20 +380,21 @@ These are `AppSignatureRefusedError` codes:
 
 ## API
 
-| Export | |
-|---|---|
-| `createAppSigner(options)` | The signer: `sign(input)`, `check(input)`, `domains`, `kid`. See [Sign on your backend](#sign-on-your-backend) |
-| `handleSignRequest(signer, body, { user, origin?, domain? })` | `{ status, body }` for an HTTP endpoint |
-| `AppSignatureRefusedError` | `code`, `reason`, `status` |
-| `basicPolicy({ methods, chains?, connect?, sessionMethods?, responses? })` | An allowlist policy |
-| `evmTransactionRule(opts)`, `typedDataRule(opts)`, `personalSignRule(fn)` | Rules for `methods` |
-| `Policy`, `SigningContext` | Write your own: `(ctx) => true \| string \| false`. `ctx` has `kind` (`connect`, `request`, `session` or `response`), `method`, `message`, `walletMethod`, `walletParams`, `chainId`, `cnx`, `protocol`, `domain` and `user` |
-| `generateAppSignatureKey({ kid? })` | `{ kid, privateJwk, publicJwk }` |
-| `publicJwkOf(key, kid?)`, `toPrivateKey(key)`, `jwkThumbprint(jwk)`, `isP384PublicJwk(jwk)` | Key helpers |
-| `wellKnownDocument({ allowedOrganizations, allowedProjects?, keys })` | The document's exact text |
-| `txtRecordValue(document)`, `txtRecordName(domain)`, `wellKnownUrl(domain)` | Where to publish what |
-| `verifyAppSignature(jwt, { domains, requestJson?, cnx?, origin?, nowS? })` | The Relay's checks: `{ valid: true, claims, kid }` or `{ valid: false, reason }` |
-| `signJwt(claims, signer, kid)` (`kid`: the key's thumbprint), `keySigner(keyObject)`, `derToJose(der)` | Lower level |
-| `hashPlaintext(text)` | `sub` |
+| Export                                                                                                 |                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createAppSigner(options)`                                                                             | The signer: `sign(input)`, `check(input)`, `domains`, `kid`. See [Sign on your backend](#sign-on-your-backend)                                                                                                               |
+| `handleSignRequest(signer, body, { user, origin?, domain? })`                                          | `{ status, body }` for an HTTP endpoint                                                                                                                                                                                      |
+| `AppSignatureRefusedError`                                                                             | `code`, `reason`, `status`                                                                                                                                                                                                   |
+| `basicPolicy({ methods, chains?, connect?, sessionMethods?, responses? })`                             | An allowlist policy                                                                                                                                                                                                          |
+| `evmTransactionRule(opts)`, `typedDataRule(opts)`, `personalSignRule(fn)`                              | Rules for `methods`                                                                                                                                                                                                          |
+| `Policy`, `SigningContext`                                                                             | Write your own: `(ctx) => true \| string \| false`. `ctx` has `kind` (`connect`, `request`, `session` or `response`), `method`, `message`, `walletMethod`, `walletParams`, `chainId`, `cnx`, `protocol`, `domain` and `user` |
+| `generateAppSignatureKey()`                                                                            | `{ kid, privateJwk, publicJwk }`, `kid` its thumbprint                                                                                                                                                                       |
+| `publicJwkOf(key, kid?)`, `toPrivateKey(key)`, `jwkThumbprint(jwk)`, `isP384PublicJwk(jwk)`            | Key helpers                                                                                                                                                                                                                  |
+| `didDocument({ domain, allowedOrganizations, allowedProjects?, keys })`                                | The text of `did.json`                                                                                                                                                                                                       |
+| `txtRecordValue(document, { did? })`, `txtRecordName(domain)`, `didJsonUrl(domain)`                    | Where to publish what                                                                                                                                                                                                        |
+| `didDocumentKeys(document)`, `didDocumentHash(document)`, `canonicalJson(value)`                       | A `did.json`'s App Signature keys, its `h`, and JCS                                                                                                                                                                          |
+| `verifyAppSignature(jwt, { domains, requestJson?, cnx?, origin?, nowS? })`                             | The Relay's checks: `{ valid: true, claims, kid }` or `{ valid: false, reason }`                                                                                                                                             |
+| `signJwt(claims, signer, kid)` (`kid`: the key's thumbprint), `keySigner(keyObject)`, `derToJose(der)` | Lower level                                                                                                                                                                                                                  |
+| `hashPlaintext(text)`                                                                                  | `sub`                                                                                                                                                                                                                        |
 
 CLI: `wc-app-signature keygen | document | txt | verify`. Run `wc-app-signature help` for the details.
