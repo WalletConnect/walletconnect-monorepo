@@ -62,10 +62,12 @@ export declare namespace RelayerTypes {
   export interface RelaySignature {
     token: string;
     kid: string;
-    messageSha256: string;
+    message: string;
     /**
      * Only VALID proves the relay signed the delivery; UNKNOWN, INVALID and an absent relaySignature mean not proven.
      * kid is unauthenticated unless validation is VALID.
+     * The SDK computes the verdict, so it is no proof against a compromised host running the SDK;
+     * verify token against message outside that host.
      */
     validation: "VALID" | "INVALID" | "UNKNOWN";
   }
