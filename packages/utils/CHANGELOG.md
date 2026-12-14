@@ -1,5 +1,12 @@
 # @walletconnect/utils
 
+## 2.26.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @walletconnect/types@2.26.2
+
 ## 2.26.1
 
 ### Patch Changes

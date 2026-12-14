@@ -1619,12 +1619,13 @@ export class Engine extends IEngine {
     reason,
     expirerHasDeleted = false,
   ) => {
+    // before the storage write: while it is at the head of the queue, no later request is emitted
+    this.sessionRequestQueue.queue = this.sessionRequestQueue.queue.filter((r) => r.id !== id);
     await Promise.all([
       this.client.pendingRequest.delete(id, reason),
       expirerHasDeleted ? Promise.resolve() : this.client.core.expirer.del(id),
     ]);
     this.addToRecentlyDeleted(id, "request");
-    this.sessionRequestQueue.queue = this.sessionRequestQueue.queue.filter((r) => r.id !== id);
     if (expirerHasDeleted) {
       this.sessionRequestQueue.state = ENGINE_QUEUE_STATES.idle;
       this.client.events.emit("session_request_expire", { id });
