@@ -1,5 +1,14 @@
 # @walletconnect/signer-connection
 
+## 2.26.2
+
+### Patch Changes
+
+- Updated dependencies [[`14d9bff`](https://github.com/WalletConnect/walletconnect-monorepo/commit/14d9bff2a127d859eedfd5efc5fbc0ca2d9293b6)]:
+  - @walletconnect/sign-client@2.26.2
+  - @walletconnect/utils@2.26.2
+  - @walletconnect/types@2.26.2
+
 ## 2.26.1
 
 ### Patch Changes
