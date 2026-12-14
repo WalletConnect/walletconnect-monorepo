@@ -6,8 +6,9 @@
 
 **Breaking: Verify v4.** Wallets see the app's verified identity in its usual metadata, and never its self-asserted name, url or icons. `verifyContext` stays, filled from Verify v4.
 
-- **The app's metadata keeps its shape** (`name`, `description`, `url`, `icons`, `redirect?`, `verifyUrl?`) on `session_proposal`'s `params.proposer.metadata`, `session_authenticate`'s `params.requester.metadata`, and a wallet's sessions (`peer.metadata`), stored proposals, authenticate requests and pairings. On the wallet side:
+- **The app's metadata keeps its shape** (`name`, `description`, `url`, `icons`, `redirect?`, `verifyUrl?`, plus the new `organizationName?`) on `session_proposal`'s `params.proposer.metadata`, `session_authenticate`'s `params.requester.metadata`, and a wallet's sessions (`peer.metadata`), stored proposals, authenticate requests and pairings. On the wallet side:
   - `url` is `https://` and the domain the app's App Signature was verified for, from WalletConnect's signed statement (always ASCII: punycode, never Unicode); `name` and `icons` are the name and icon WalletConnect reviewed (Business verified).
+  - New `organizationName`: the legal name of the app's organization as WalletConnect reviewed it, only from the statement and only when the organization is Business verified; absent otherwise, and never the app's own.
   - Without a valid statement (unsigned, Sign v2 without the Relay's `appMetadata`, link mode, or a statement that doesn't check out) they are empty: `""`, `""`, `[]`.
   - `description`, `redirect` and `verifyUrl` stay the app's own. `metadata.verifyUrl` is `@deprecated`.
   - A session whose proposal was unsigned takes the identity of the request that pins it.
@@ -16,6 +17,8 @@
   - `validation`: `VALID` when the statement established the app's domain, else `UNKNOWN`. Never `INVALID`.
   - `origin`: `https://` and that domain, else `""`.
   - `isScam`: the statement's or the Relay's scam flag.
+  - New `isSimilarTo`: the domain the app's domain looks confusingly like, the statement's, else the Relay's. Absent when neither flagged one.
+  - New `organizationName`: as on the metadata.
   - `verifyUrl`: the app's `metadata.verifyUrl`, else the default Verify server. Wallets no longer fetch the legacy attestation.
 - `session_proposal`'s `params` is a `ProposalTypes.WalletStruct`: no `attestation`, `encryptedId` or `appDomain`.
 - **A mismatched App Signature is not shown at all (Sign v3, and Sign v2 with the Relay's `appMetadata`).**

@@ -6,7 +6,7 @@ export declare namespace PendingRequestTypes {
     topic: string;
     id: number;
     params: SignClientTypes.EventArguments["session_request"]["params"];
-    /** Filled from Verify v4; read `isScam` here. See `Verify.Context`. */
+    /** Filled from Verify v4; read `isScam` and `isSimilarTo` here. See `Verify.Context`. */
     verifyContext: Verify.Context;
   }
 }

@@ -64,6 +64,8 @@ interface V3VerifyContext {
   origin?: string;
   validation: Verify.Context["verified"]["validation"];
   isScam: boolean;
+  isSimilarTo?: string;
+  organizationName?: string;
 }
 type V3Event = { type: string } & Record<string, any>;
 
@@ -75,6 +77,8 @@ function verifyContextOf(c: V3VerifyContext | undefined, verifyUrl?: string): Ve
       validation: c?.validation ?? "UNKNOWN",
       verifyUrl: verifyUrl || VERIFY_SERVER,
       isScam: c?.isScam ?? false,
+      ...(c?.isSimilarTo && { isSimilarTo: c.isSimilarTo }),
+      ...(c?.organizationName && { organizationName: c.organizationName }),
     },
   };
 }

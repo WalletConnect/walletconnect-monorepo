@@ -158,14 +158,29 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
 
   it("takes the identity only from a valid statement", () => {
     expect(check(signed())).toEqual({
-      identity: { domain: DOMAIN, name: "App", icon: "https://i" },
+      identity: {
+        domain: DOMAIN,
+        name: "App",
+        organizationName: "Example Inc.",
+        icon: "https://i",
+      },
     });
     // Plain identity fields an older Relay still sends are ignored.
-    const stray = { origin: "https://bank.example", name: "Bank", icon: "https://b" };
+    const stray = {
+      origin: "https://bank.example",
+      name: "Bank",
+      organizationName: "Bank Ltd.",
+      icon: "https://b",
+    };
     expect(check(signed(bound, { ...stray, isVerified: false }))).toEqual(check(signed()));
     // Domain verified: the domain only, never a business name.
     const domainOnly = statementOf(
-      statementClaims(DOMAIN, { isVerified: false, name: undefined, icon: undefined }),
+      statementClaims(DOMAIN, {
+        isVerified: false,
+        name: undefined,
+        organizationName: undefined,
+        icon: undefined,
+      }),
     );
     expect(check(signed(bound, { statement: domainOnly }))?.identity).toEqual({ domain: DOMAIN });
   });
@@ -173,12 +188,51 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
   it("keeps scam flags from the Relay or the statement", () => {
     const verified = check(signed())!.identity;
     const relayWarns = check(signed(bound, { isScam: true, isSimilarTo: "app.exarnple.com" }));
-    expect(relayWarns?.identity).toEqual({ ...verified, isScam: true });
+    expect(relayWarns?.identity).toEqual({
+      ...verified,
+      isScam: true,
+      isSimilarTo: "app.exarnple.com",
+    });
     const flagged = statementOf(statementClaims(DOMAIN, { isScam: true }));
     expect(check(signed(bound, { statement: flagged }))?.identity).toEqual({
       ...verified,
       isScam: true,
     });
+  });
+
+  it("prefers the statement's isSimilarTo, else the Relay's", () => {
+    const verified = check(signed())!.identity;
+    expect(verified.isSimilarTo).toBeUndefined();
+    const lookalike = statementOf(statementClaims(DOMAIN, { isSimilarTo: "app.uniswap.org" }));
+    expect(check(signed(bound, { statement: lookalike }))?.identity).toEqual({
+      ...verified,
+      isSimilarTo: "app.uniswap.org",
+    });
+    const both = check(signed(bound, { statement: lookalike, isSimilarTo: "relay.example" }));
+    expect(both?.identity.isSimilarTo).toBe("app.uniswap.org");
+    // unsigned: only the Relay's flags
+    expect(check({ isSimilarTo: "relay.example" })).toEqual({
+      identity: { isSimilarTo: "relay.example" },
+    });
+    expect(verifyContextOf(check(signed(bound, { statement: lookalike }))!.identity)).toMatchObject(
+      { verified: { isSimilarTo: "app.uniswap.org" } },
+    );
+    expect(verifyContextOf(verified).verified).not.toHaveProperty("isSimilarTo");
+  });
+
+  it("surfaces organizationName from the statement only", () => {
+    const identity = check(signed())!.identity;
+    expect(identity.organizationName).toBe("Example Inc.");
+    expect(verifyContextOf(identity).verified.organizationName).toBe("Example Inc.");
+    expect(withIdentity(metadata, identity).organizationName).toBe("Example Inc.");
+    // a statement without one, and the Relay's or the app's own: none
+    const without = statementOf(statementClaims(DOMAIN, { organizationName: undefined }));
+    const none = check(signed(bound, { statement: without, organizationName: "Relay Inc." }))!;
+    expect(none.identity).not.toHaveProperty("organizationName");
+    expect(verifyContextOf(none.identity).verified).not.toHaveProperty("organizationName");
+    expect(
+      withIdentity({ ...metadata, organizationName: "Self Inc." }, none.identity),
+    ).not.toHaveProperty("organizationName");
   });
 
   it("fills verifyContext from the identity", () => {
@@ -188,6 +242,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
         validation: "VALID",
         verifyUrl: "https://verify.walletconnect.org",
         isScam: false,
+        organizationName: "Example Inc.",
       },
     });
     expect(verifyContextOf({ isScam: true }, "https://verify.walletconnect.com")).toEqual({
@@ -204,7 +259,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
     const warnings = { isScam: true, isSimilarTo: "bank.example" };
     const reason = (md: object, claims: object = bound) => {
       const checked = check(signed(claims, { ...warnings, ...md }));
-      expect(checked?.identity).toEqual({ isScam: true });
+      expect(checked?.identity).toEqual({ isScam: true, isSimilarTo: "bank.example" });
       return checked?.statementInvalid;
     };
     expect(reason({ statement: undefined })).toBe("statement_missing");
@@ -261,7 +316,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
       ctx(),
     );
     expect(checked).toEqual({
-      identity: { isScam: true },
+      identity: { isScam: true, isSimilarTo: "bank.example" },
       statementInvalid: "statement_app_key_mismatch",
     });
     // ES256 is never accepted: not for the statement, even under a trusted P-256 key ...
@@ -279,7 +334,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
         statementContext({ ...TRUSTED, p256: publicJwk(p256.publicKey) }),
       ),
     ).toEqual({
-      identity: { isScam: true },
+      identity: { isScam: true, isSimilarTo: "bank.example" },
       statementInvalid: "statement_malformed",
     });
     // ... nor for the app's JWT, even when the statement lists its P-256 key
@@ -296,7 +351,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
         ctx(),
       ),
     ).toEqual({
-      identity: { isScam: true },
+      identity: { isScam: true, isSimilarTo: "bank.example" },
       statementInvalid: "statement_app_key_mismatch",
     });
     // the built-in list doesn't trust the test key
@@ -340,7 +395,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
     expect(APP_SIGNATURE_MISMATCH).toEqual({ code: -32600, message: "app_signature_mismatch" });
   });
 
-  it("has no identity, only the Relay's scam flag, when unsigned", () => {
+  it("has no identity, only the Relay's scam and look-alike flags, when unsigned", () => {
     expect(
       appIdentityFrom(
         {
@@ -352,7 +407,7 @@ describe("Verify v4 on Sign v2: what a wallet derives from the Relay's appMetada
         },
         plaintext,
       ),
-    ).toEqual({ isScam: true });
+    ).toEqual({ isScam: true, isSimilarTo: "bank.example" });
     expect(appIdentityFrom(undefined, plaintext)).toEqual({});
   });
 });
@@ -429,6 +484,7 @@ describe("Verify v4 on Sign v2: a wallet hashes the bytes it decrypted", () => {
           description: "",
           url: "https://app.example",
           icons: ["https://i"],
+          organizationName: "Example Inc.",
         },
       },
     });

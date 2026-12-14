@@ -32,6 +32,12 @@ export declare namespace CoreTypes {
     url: string;
     icons: string[];
     /**
+     * Wallet side only: the legal name of the app's organization as WalletConnect reviewed it, from
+     * WalletConnect's signed statement (Verify v4), when the organization is Business verified.
+     * Absent otherwise. Never the app's own: a value the app sets is dropped.
+     */
+    organizationName?: string;
+    /**
      * @deprecated Will be removed in a future release. Verify v4 doesn't use it: the app's
      * identity comes from its App Signature and WalletConnect's signed statement.
      */

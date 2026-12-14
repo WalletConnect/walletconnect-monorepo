@@ -28,10 +28,20 @@ export interface AppIdentity {
   domain?: string;
   /** Only when WalletConnect reviewed the app. */
   name?: string;
+  /**
+   * The legal name of the app's organization, as WalletConnect reviewed it: only when the
+   * organization is Business verified.
+   */
+  organizationName?: string;
   /** Only when WalletConnect reviewed the app; hosted by WalletConnect. */
   icon?: string;
   /** Flagged as a scam, by the identity statement or the Relay. Absent when not flagged. */
   isScam?: boolean;
+  /**
+   * The domain the app's domain looks confusingly like, e.g. "app.uniswap.org": the statement's,
+   * else the Relay's. Absent when neither flagged one.
+   */
+  isSimilarTo?: string;
 }
 
 /**
@@ -42,6 +52,10 @@ export interface AppIdentity {
  *   shown.
  * - `origin`: `https://` and that verified domain, else "".
  * - `isScam`: the statement's or the Relay's scam flag.
+ * - `isSimilarTo`: the domain the app's looks like, the statement's, else the Relay's. Absent when
+ *   neither flagged one.
+ * - `organizationName`: the app's organization's reviewed legal name, from the statement only.
+ *   Absent without one.
  * - `verifyUrl`: the app's own `metadata.verifyUrl` (deprecated), else the default Verify server, as
  *   before. Nothing is fetched from it.
  */
@@ -53,6 +67,8 @@ export function verifyContextOf(identity: AppIdentity, verifyUrl?: string): Veri
       validation: domain ? "VALID" : "UNKNOWN",
       verifyUrl: verifyUrl || VERIFY_SERVER,
       isScam: identity.isScam === true,
+      ...(identity.isSimilarTo && { isSimilarTo: identity.isSimilarTo }),
+      ...(identity.organizationName && { organizationName: identity.organizationName }),
     },
   };
 }
@@ -128,6 +144,8 @@ export interface CheckedAppIdentity {
  * signed by one of its keys: never from the Relay's plain fields. Otherwise there is none, with
  * `statementInvalid` saying why. Unsigned, or without `relayAppMetadata`: none. `isScam` comes from
  * the statement or the Relay's own `isScam`: flags only ever take trust away, so either counts.
+ * `isSimilarTo` likewise: the statement's, else the Relay's. `organizationName` comes only from the
+ * statement.
  */
 export function checkAppIdentity(
   relayAppMetadata: Record<string, unknown> | undefined,
@@ -135,9 +153,13 @@ export function checkAppIdentity(
   ctx: VerifyStatementContext = statementContext(),
 ): CheckedAppIdentity | undefined {
   if (!relayAppMetadata || typeof relayAppMetadata !== "object") return { identity: {} };
-  const screening: AppIdentity = relayAppMetadata.isScam === true ? { isScam: true } : {};
+  const relaySimilarTo = str(relayAppMetadata.isSimilarTo);
+  const screening: AppIdentity = {
+    ...(relayAppMetadata.isScam === true && { isScam: true }),
+    ...(relaySimilarTo && { isSimilarTo: relaySimilarTo }),
+  };
   const jwt = str(relayAppMetadata.appSignature);
-  // unsigned: no identity, whatever else the Relay sent, only its scam flag
+  // unsigned: no identity, whatever else the Relay sent, only its scam and look-alike flags
   if (!jwt) return { identity: screening };
   const claims = decodeAppSignatureClaims(jwt);
   const bound = !!claims && plaintext !== undefined && claims.sub === hashPlaintext(plaintext);
@@ -164,8 +186,12 @@ export function checkAppIdentity(
     identity: {
       ...(domain && { domain }),
       ...(st.name && { name: st.name }),
+      ...(st.organizationName && { organizationName: st.organizationName }),
       ...(st.icon && { icon: st.icon }),
       ...((screening.isScam || st.isScam) && { isScam: true }),
+      ...((st.isSimilarTo || screening.isSimilarTo) && {
+        isSimilarTo: st.isSimilarTo || screening.isSimilarTo,
+      }),
     },
   };
 }
@@ -217,8 +243,9 @@ export function checkPinnedDomain(
 }
 
 /**
- * An app's metadata as a wallet keeps and sees it: `name`, `url` and `icons` from the verified
- * `identity`, never what the app claimed, and empty ("", "", []) without one. `url` is `https://`
+ * An app's metadata as a wallet keeps and sees it: `name`, `url`, `icons` and `organizationName`
+ * from the verified `identity`, never what the app claimed, and empty ("", "", [], absent) without
+ * one. `url` is `https://`
  * and the verified domain. `description`, `redirect` and the deprecated `verifyUrl` stay the app's
  * own.
  */
@@ -232,6 +259,7 @@ export function withIdentity(
     description: description ?? "",
     url: identity.domain ? `https://${identity.domain}` : "",
     icons: identity.icon ? [identity.icon] : [],
+    ...(identity.organizationName && { organizationName: identity.organizationName }),
     ...(verifyUrl && { verifyUrl }),
     ...(redirect && { redirect }),
   };

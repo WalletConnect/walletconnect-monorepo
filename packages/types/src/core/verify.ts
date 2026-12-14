@@ -4,16 +4,21 @@ import { ICore } from "./core.js";
 
 export declare namespace Verify {
   /**
-   * What a wallet knows about who sent a proposal or request; read `isScam` here. Since Verify v4,
+   * What a wallet knows about who sent a proposal or request; read `isScam` and `isSimilarTo` here. Since Verify v4,
    * filled from the app's App Signature and WalletConnect's signed statement, no longer from the
    * Verify v2/v3 attestation:
    * - `validation`: `VALID` when the statement established the app's domain, else `UNKNOWN`. Never
    *   `INVALID`: a message whose App Signature is for another message is dropped, never shown.
    * - `origin`: `https://` and that verified domain, else "".
    * - `isScam`: the statement's or the Relay's scam flag.
+   * - `isSimilarTo`: the domain the app's domain looks confusingly like, the statement's, else the
+   *   Relay's. Absent when neither flagged one.
+   * - `organizationName`: the legal name of the app's organization as WalletConnect reviewed it,
+   *   from the statement only, when the organization is Business verified. Absent otherwise.
    * - `verifyUrl`: the app's (deprecated) `metadata.verifyUrl`, else the default Verify server.
    *
-   * The verified name, url and icons are also the app's metadata `name`, `url` and `icons`.
+   * The verified name, url, icons and organization name are also the app's metadata `name`, `url`,
+   * `icons` and `organizationName`.
    */
   export interface Context {
     verified: {
@@ -21,6 +26,8 @@ export declare namespace Verify {
       validation: "UNKNOWN" | "VALID" | "INVALID";
       verifyUrl: string;
       isScam?: boolean;
+      isSimilarTo?: string;
+      organizationName?: string;
     };
   }
 

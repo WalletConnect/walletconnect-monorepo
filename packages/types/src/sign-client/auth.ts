@@ -137,7 +137,7 @@ export declare namespace AuthTypes {
     requester: Participant;
     expiryTimestamp: number;
     authPayload: PayloadParams;
-    /** Filled from Verify v4; read `isScam` here. See `Verify.Context`. */
+    /** Filled from Verify v4; read `isScam` and `isSimilarTo` here. See `Verify.Context`. */
     verifyContext: Verify.Context;
     /** The request's App Signature `iss`, when it was signed: its session is pinned to it. */
     appDomain?: string;
@@ -173,7 +173,7 @@ export declare namespace AuthTypes {
   }
 
   interface SessionAuthenticateRequest extends SessionAuthenticateRequestParams {
-    /** Filled from Verify v4; read `isScam` here. See `Verify.Context`. */
+    /** Filled from Verify v4; read `isScam` and `isSimilarTo` here. See `Verify.Context`. */
     verifyContext: Verify.Context;
   }
 

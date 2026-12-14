@@ -41,7 +41,7 @@ export declare namespace SignClientTypes {
      * vouches for (empty without it), never what the app claimed. See `ProposalTypes.WalletStruct`.
      */
     session_proposal: {
-      /** Filled from Verify v4; read `isScam` here. See `Verify.Context`. */
+      /** Filled from Verify v4; read `isScam` and `isSimilarTo` here. See `Verify.Context`. */
       verifyContext: Verify.Context;
     } & Omit<BaseEventArgs<ProposalTypes.WalletStruct>, "topic">;
     session_update: BaseEventArgs<{ namespaces: SessionTypes.Namespaces }>;
@@ -50,7 +50,7 @@ export declare namespace SignClientTypes {
     session_delete: Omit<BaseEventArgs, "params">;
     session_expire: { topic: string };
     session_request: {
-      /** Filled from Verify v4; read `isScam` here. See `Verify.Context`. */
+      /** Filled from Verify v4; read `isScam` and `isSimilarTo` here. See `Verify.Context`. */
       verifyContext: Verify.Context;
     } & BaseEventArgs<{
       request: { method: string; params: any; expiryTimestamp?: number };
@@ -71,7 +71,7 @@ export declare namespace SignClientTypes {
      * vouches for (empty without it), never what the app claimed.
      */
     session_authenticate: {
-      /** Filled from Verify v4; read `isScam` here. See `Verify.Context`. */
+      /** Filled from Verify v4; read `isScam` and `isSimilarTo` here. See `Verify.Context`. */
       verifyContext: Verify.Context;
       transportType?: RelayerTypes.TransportType;
     } & BaseEventArgs<AuthTypes.AuthRequestEventArgs>;
