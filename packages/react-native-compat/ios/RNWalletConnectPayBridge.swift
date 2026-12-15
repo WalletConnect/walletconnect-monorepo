@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(YttriumWrapper)
 import YttriumWrapper
+#else
+import Yttrium
+#endif
 
 @objc public class RNWalletConnectPayBridge: NSObject {
     private var client: WalletConnectPayJson?
