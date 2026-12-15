@@ -29,10 +29,13 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Current WASM version: $VERSION"
 
-      - name: Get current Swift (podspec) version
+      # iOS resolves Yttrium through Swift Package Manager (yttrium_spm_version).
+      # The YttriumWrapper pod (yttrium_pod_version) is frozen: CocoaPods trunk is
+      # read-only, so it is never bumped here.
+      - name: Get current Swift (SPM) version
         id: current_swift
         run: |
-          VERSION=$(grep -oP 'YttriumWrapper", "\K[^"]+' packages/react-native-compat/react-native-compat.podspec || echo "0.0.0")
+          VERSION=$(grep -oP '^yttrium_spm_version = "\K[^"]+' packages/react-native-compat/react-native-compat.podspec || echo "0.0.0")
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Current Swift version: $VERSION"
 
@@ -250,14 +253,14 @@ jobs:
           echo "Updated files in $DEST_DIR:"
           ls -lh "$DEST_DIR/"
 
-      - name: Update podspec with Swift version
+      - name: Update podspec with Swift (SPM) version
         if: steps.compare.outputs.swift_needs_update == 'true'
         run: |
           VERSION="${{ steps.latest_swift.outputs.version }}"
           CURRENT="${{ steps.current_swift.outputs.version }}"
-          sed -i "s/\"YttriumWrapper\", \"$CURRENT\"/\"YttriumWrapper\", \"$VERSION\"/" packages/react-native-compat/react-native-compat.podspec
-          echo "Updated podspec: YttriumWrapper $CURRENT -> $VERSION"
-          grep "YttriumWrapper" packages/react-native-compat/react-native-compat.podspec
+          sed -i "s/^yttrium_spm_version = \"$CURRENT\"/yttrium_spm_version = \"$VERSION\"/" packages/react-native-compat/react-native-compat.podspec
+          echo "Updated podspec: yttrium_spm_version $CURRENT -> $VERSION"
+          grep "^yttrium_.*_version" packages/react-native-compat/react-native-compat.podspec
 
       - name: Update build.gradle with Kotlin version
         if: steps.compare.outputs.kotlin_needs_update == 'true'
@@ -299,7 +302,7 @@ jobs:
 
           CHANGES=""
           if [ "$SWIFT_UPDATED" = "true" ]; then
-            CHANGES="${CHANGES}  - Update YttriumWrapper (iOS) to ${{ steps.latest_swift.outputs.version }}"$'\n'
+            CHANGES="${CHANGES}  - Update Yttrium (iOS, Swift Package Manager) to ${{ steps.latest_swift.outputs.version }}"$'\n'
           fi
           if [ "$KOTLIN_UPDATED" = "true" ]; then
             CHANGES="${CHANGES}  - Update yttrium-wcpay (Android) to ${{ steps.latest_kotlin.outputs.version }}"$'\n'
@@ -365,10 +368,10 @@ jobs:
           fi
 
           if [ "$SWIFT_UPDATED" = "true" ]; then
-            BODY+=$'\n'"**YttriumWrapper iOS** (\`@walletconnect/react-native-compat\`)"$'\n'
+            BODY+=$'\n'"**Yttrium iOS, Swift Package Manager** (\`@walletconnect/react-native-compat\`)"$'\n'
             BODY+="- Version: \`${{ steps.current_swift.outputs.version }}\` → \`${{ steps.latest_swift.outputs.version }}\`"$'\n'
             BODY+="- Release: [${{ steps.latest_swift.outputs.tag }}](https://github.com/reown-com/yttrium/releases/tag/${{ steps.latest_swift.outputs.tag }})"$'\n'
-            BODY+="- Updated \`react-native-compat.podspec\`"$'\n'
+            BODY+="- Updated \`yttrium_spm_version\` in \`react-native-compat.podspec\` (the \`YttriumWrapper\` pod stays pinned)"$'\n'
           fi
 
           if [ "$KOTLIN_UPDATED" = "true" ]; then
