@@ -112,6 +112,8 @@ import {
   getNamespacesChains,
   getNamespacesMethods,
   getNamespacesEvents,
+  verifyRelayDeliverySignature,
+  RELAY_DELIVERY_SIGNING_KIDS,
 } from "@walletconnect/utils";
 import EventEmmiter from "events";
 import {
@@ -156,6 +158,7 @@ export class Engine extends IEngine {
   private emittedSessionRequests = new LimitedSet({ limit: 500 });
 
   private requestQueueDelay = ONE_SECOND;
+  private relayDeliverySigningKids: readonly string[] = RELAY_DELIVERY_SIGNING_KIDS;
   private expectedPairingMethodMap: Map<string, string[]> = new Map();
   // Ephemeral (in-memory) map to store recently deleted items
   private recentlyDeletedMap = new Map<
@@ -1671,7 +1674,7 @@ export class Engine extends IEngine {
   private setPendingSessionRequest: EnginePrivate["setPendingSessionRequest"] = async (
     pendingRequest: PendingRequestTypes.Struct,
   ) => {
-    const { id, topic, params, verifyContext } = pendingRequest;
+    const { id, topic, params, verifyContext, relaySignature } = pendingRequest;
     const expiry =
       params.request.expiryTimestamp || calcExpiry(ENGINE_RPC_OPTS.wc_sessionRequest.req.ttl);
     this.client.core.expirer.set(id, expiry);
@@ -1680,6 +1683,7 @@ export class Engine extends IEngine {
       topic,
       params,
       verifyContext,
+      ...("relaySignature" in pendingRequest && { relaySignature }),
     });
   };
 
@@ -1974,7 +1978,7 @@ export class Engine extends IEngine {
   };
 
   private async onRelayMessage(event: RelayerTypes.MessageEvent) {
-    const { topic, message, attestation, transportType } = event;
+    const { topic, message, attestation, transportType, publishedAt, tag, signature } = event;
 
     // Retrieve the public key (if defined) to decrypt possible `auth_request` response
     const { publicKey } = this.client.auth.authKeys.keys.includes(AUTH_PUBLIC_KEY_NAME)
@@ -2008,6 +2012,10 @@ export class Engine extends IEngine {
           attestation,
           transportType,
           encryptedId: hashMessage(message),
+          message,
+          publishedAt,
+          tag,
+          signature,
         });
       } else if (isJsonRpcResponse(payload)) {
         await this.client.core.history.resolve(payload);
@@ -2056,7 +2064,17 @@ export class Engine extends IEngine {
   };
 
   private processRequest: EnginePrivate["onRelayEventRequest"] = async (event) => {
-    const { topic, payload, attestation, transportType, encryptedId } = event;
+    const {
+      topic,
+      payload,
+      attestation,
+      transportType,
+      encryptedId,
+      message,
+      publishedAt,
+      tag,
+      signature,
+    } = event;
 
     const reqMethod = payload.method as JsonRpcTypes.WcMethod;
 
@@ -2090,6 +2108,10 @@ export class Engine extends IEngine {
           attestation,
           encryptedId,
           transportType,
+          message,
+          publishedAt,
+          tag,
+          signature,
         });
       case "wc_sessionEvent":
         return await this.onSessionEventRequest(topic, payload);
@@ -2521,7 +2543,17 @@ export class Engine extends IEngine {
   };
 
   private onSessionRequest: EnginePrivate["onSessionRequest"] = async (args) => {
-    const { topic, payload, attestation, encryptedId, transportType } = args;
+    const {
+      topic,
+      payload,
+      attestation,
+      encryptedId,
+      transportType,
+      message,
+      publishedAt,
+      tag,
+      signature,
+    } = args;
     const { id, params } = payload;
     try {
       await this.isValidRequest({ topic, ...params });
@@ -2533,13 +2565,38 @@ export class Engine extends IEngine {
         metadata: session.peer.metadata,
         transportType,
       });
-      const request = {
+      const stored =
+        signature === undefined && this.client.pendingRequest.keys.includes(id)
+          ? this.client.pendingRequest.get(id)
+          : undefined;
+      // an unsigned delivery keeps a stored signature only when it replays the same envelope
+      const relaySignature =
+        signature !== undefined
+          ? this.getRelaySignature({
+              id,
+              topic,
+              token: signature,
+              message,
+              attestation,
+              publishedAt,
+              tag,
+            })
+          : stored?.relaySignature?.message === message
+            ? stored?.relaySignature
+            : undefined;
+      const request: PendingRequestTypes.Struct = {
         id,
         topic,
         params,
         verifyContext,
+        ...(relaySignature && { relaySignature }),
       };
-      await this.setPendingSessionRequest(request);
+      // the store merges records, so a stale signature is cleared explicitly
+      await this.setPendingSessionRequest(
+        stored?.relaySignature && !relaySignature
+          ? { ...request, relaySignature: undefined }
+          : request,
+      );
 
       if (
         transportType === TRANSPORT_TYPES.link_mode &&
@@ -3344,6 +3401,31 @@ export class Engine extends IEngine {
         "Only eip155 namespace is supported for authenticated sessions. Please use .connect() for non-eip155 chains.",
       );
     }
+  };
+
+  private getRelaySignature = (params: {
+    id: number;
+    topic: string;
+    token: string;
+    message?: string;
+    attestation?: string;
+    publishedAt?: number;
+    tag?: number;
+  }): RelayerTypes.RelaySignature => {
+    const { id, topic, token, message = "", attestation, publishedAt = NaN, tag } = params;
+    const { kid, validation } = verifyRelayDeliverySignature({
+      token,
+      trustedKids: this.relayDeliverySigningKids,
+      topic,
+      message,
+      attestation,
+      publishedAt,
+      tag,
+    });
+    if (validation !== "VALID") {
+      this.client.logger.warn({ id, topic, validation }, "Relay delivery signature not verified");
+    }
+    return { token, kid, message, validation };
   };
 
   private getVerifyContext = async (params: {

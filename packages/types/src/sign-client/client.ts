@@ -41,6 +41,7 @@ export declare namespace SignClientTypes {
     session_expire: { topic: string };
     session_request: {
       verifyContext: Verify.Context;
+      relaySignature?: RelayerTypes.RelaySignature;
     } & BaseEventArgs<{
       request: { method: string; params: any; expiryTimestamp?: number };
       chainId: string;
