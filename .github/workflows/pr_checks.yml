@@ -70,6 +70,7 @@ jobs:
           - providers/ethereum-provider
           - packages/pos-client
           - packages/pay
+          - packages/react-native-compat
     env:
       TEST_RELAY_URL: ${{ secrets.TEST_RELAY_URL }}
       TEST_PROJECT_ID: ${{ secrets.TEST_PROJECT_ID }}

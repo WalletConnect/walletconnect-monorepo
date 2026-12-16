@@ -287,6 +287,26 @@ describe("Relayer", () => {
           }),
         ).to.be.true;
       });
+      it("copies the relay signature and tag when present", () => {
+        const spy = Sinon.spy();
+        relayer.events.emit = spy;
+        const data = { ...validPayload.params.data, signature: "h.p.s", tag: 1108 };
+        relayer.provider.events.emit(RELAYER_PROVIDER_EVENTS.payload, {
+          ...validPayload,
+          params: { ...validPayload.params, data },
+        });
+        expect(
+          spy.calledOnceWith(validPayload.params.id, {
+            topic: data.topic,
+            message: data.message,
+            publishedAt: data.publishedAt,
+            transportType: data.transportType,
+            attestation: data.attestation,
+            signature: data.signature,
+            tag: data.tag,
+          }),
+        ).to.be.true;
+      });
     });
   });
   describe("transport", () => {

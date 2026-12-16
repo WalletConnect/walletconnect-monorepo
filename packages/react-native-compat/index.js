@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 import { getApplicationModule, getPayModule } from "./module/index.ts";
+import { installURLPolyfillIfNeeded } from "./module/url.ts";
 
 // Polyfill TextEncode / TextDecode
 import "fast-text-encoding";
@@ -7,8 +8,8 @@ import "fast-text-encoding";
 // Polyfill crypto.getRandomvalues
 import "react-native-get-random-values";
 
-// Polyfill URL()
-import "react-native-url-polyfill/auto";
+// Polyfill URL() and URLSearchParams, unless the runtime already has a spec-compliant one (e.g. Expo)
+installURLPolyfillIfNeeded();
 
 // Polyfill Buffer
 if (typeof Buffer === "undefined") {
@@ -68,6 +69,10 @@ if (typeof global?.Application === "undefined") {
         ...module.getConstants(),
         isAppInstalled: module.isAppInstalled,
       };
+      // Batch lookup, only available in the WalletConnect native module (not expo-application).
+      if (typeof module.getInstalledApps === "function") {
+        global.Application.getInstalledApps = module.getInstalledApps;
+      }
     } else {
       global.Application = module;
     }
