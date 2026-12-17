@@ -194,58 +194,64 @@ describe("Events Client", () => {
     expect(core.eventClient.events.size).toBe(0);
   });
 
-  it("should not send automatic init event", async () => {
-    process.env.IS_VITEST = false as any;
-    const core = new Core({ ...TEST_CORE_OPTIONS, telemetryEnabled: false });
-    let initCalled = false;
+  // Collects the INIT payloads the client tries to send, ignoring any other batch
+  const captureInitEvents = (core: Core) => {
+    const sent: any[] = [];
     // @ts-expect-error - accessing private properties
     core.eventClient.sendEvent = async (payload: any) => {
-      initCalled = true;
-      expect(payload).toBeDefined();
-      expect(payload.length).to.eql(1);
-      expect(payload[0].props.event).to.eql("INIT");
-      expect(payload[0].props.properties.client_id).to.eql(await core.crypto.getClientId());
+      sent.push(...payload.filter((event: any) => event.props.event === "INIT"));
     };
+    return sent;
+  };
+
+  it("should not send automatic init event", async () => {
+    process.env.IS_VITEST = false as any;
+    const core = new Core({ ...TEST_CORE_OPTIONS, telemetryEnabled: true });
+    const sent = captureInitEvents(core);
     await core.start();
     await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(initCalled).to.eql(false);
+    expect(sent).to.have.length(0);
     process.env.IS_VITEST = true as any;
   });
 
-  it("should send init event", async () => {
+  it("should send init event when telemetry is enabled", async () => {
+    process.env.IS_VITEST = false as any;
+    const core = new Core({ ...TEST_CORE_OPTIONS, telemetryEnabled: true });
+    const sent = captureInitEvents(core);
+    await core.start();
+    await core.eventClient.init();
+    expect(sent).to.have.length(1);
+    expect(sent[0].props.properties.client_id).to.eql(await core.crypto.getClientId());
+    process.env.IS_VITEST = true as any;
+  });
+
+  it("should send init event by default", async () => {
+    process.env.IS_VITEST = false as any;
+    const core = new Core(TEST_CORE_OPTIONS);
+    const sent = captureInitEvents(core);
+    await core.start();
+    await core.eventClient.init();
+    expect(sent).to.have.length(1);
+    process.env.IS_VITEST = true as any;
+  });
+
+  it("should not send init event when telemetry is disabled", async () => {
     process.env.IS_VITEST = false as any;
     const core = new Core({ ...TEST_CORE_OPTIONS, telemetryEnabled: false });
-    let initCalled = false;
-    // @ts-expect-error - accessing private properties
-    core.eventClient.sendEvent = async (payload: any) => {
-      initCalled = true;
-      expect(payload).toBeDefined();
-      expect(payload.length).to.eql(1);
-      expect(payload[0].props.event).to.eql("INIT");
-      expect(payload[0].props.properties.client_id).to.eql(await core.crypto.getClientId());
-    };
+    const sent = captureInitEvents(core);
     await core.start();
-    await new Promise((resolve) => setTimeout(resolve, 500));
-
-    expect(initCalled).to.eql(false);
-    await core.eventClient.init();
-    expect(initCalled).to.eql(true);
-    if (!initCalled) {
-      throw new Error("init not called");
-    }
+    await core.eventClient.init({ sdk: { name: "walletkit", version: "1.6.0" } });
+    expect(sent).to.have.length(0);
     process.env.IS_VITEST = true as any;
   });
 
   it("should include sdk in init event when set", async () => {
     process.env.IS_VITEST = false as any;
-    const core = new Core({ ...TEST_CORE_OPTIONS, telemetryEnabled: false });
-    let properties: any;
-    // @ts-expect-error - accessing private properties
-    core.eventClient.sendEvent = async (payload: any) => {
-      properties = payload[0].props.properties;
-    };
+    const core = new Core({ ...TEST_CORE_OPTIONS, telemetryEnabled: true });
+    const sent = captureInitEvents(core);
     await core.start();
     await core.eventClient.init({ sdk: { name: "walletkit", version: "1.6.0" } });
+    const properties = sent[0].props.properties;
     expect(properties.sdk_name).to.eql("walletkit");
     expect(properties.sdk_version).to.eql("1.6.0");
     expect(properties.user_agent).to.match(/^wc-2\/js-/);
@@ -254,21 +260,17 @@ describe("Events Client", () => {
 
   it("should not include sdk in init event when not set", async () => {
     process.env.IS_VITEST = false as any;
-    const core = new Core({ ...TEST_CORE_OPTIONS, telemetryEnabled: false });
-    let properties: any;
-    // @ts-expect-error - accessing private properties
-    core.eventClient.sendEvent = async (payload: any) => {
-      properties = payload[0].props.properties;
-    };
+    const core = new Core({ ...TEST_CORE_OPTIONS, telemetryEnabled: true });
+    const sent = captureInitEvents(core);
     await core.start();
     await core.eventClient.init();
-    expect(properties).not.to.have.property("sdk_name");
-    expect(properties).not.to.have.property("sdk_version");
+    expect(sent[0].props.properties).not.to.have.property("sdk_name");
+    expect(sent[0].props.properties).not.to.have.property("sdk_version");
 
     // empty values are treated as not set
     await core.eventClient.init({ sdk: { name: "", version: "" } });
-    expect(properties).not.to.have.property("sdk_name");
-    expect(properties).not.to.have.property("sdk_version");
+    expect(sent[1].props.properties).not.to.have.property("sdk_name");
+    expect(sent[1].props.properties).not.to.have.property("sdk_version");
     process.env.IS_VITEST = true as any;
   });
 });

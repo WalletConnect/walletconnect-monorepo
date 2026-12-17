@@ -44,7 +44,7 @@ export class EventClient extends IEventClient {
   }
 
   public init: IEventClient["init"] = async (params) => {
-    if (isTestRun()) return;
+    if (isTestRun() || !this.telemetryEnabled) return;
     const sdk = params?.sdk;
     try {
       const initEvent = {
