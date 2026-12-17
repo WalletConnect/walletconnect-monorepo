@@ -2,7 +2,12 @@ import { generateKeyPairSync, KeyObject, sign as signBytes } from "node:crypto";
 import { expect, describe, it } from "vitest";
 import { formatJsonRpcRequest, formatJsonRpcResult } from "@walletconnect/jsonrpc-utils";
 import { RelayerTypes, SignClientTypes } from "@walletconnect/types";
-import { hashMessage, LimitedSet, RELAY_DELIVERY_SIGNING_KIDS } from "@walletconnect/utils";
+import {
+  hashMessage,
+  LimitedSet,
+  RelayDeliverySignatureResult,
+  verifyRelayDeliverySignature,
+} from "@walletconnect/utils";
 
 import { ENGINE_QUEUE_STATES } from "../../src/index.js";
 import { deleteClients, initTwoPairedClients, TEST_REQUEST_PARAMS } from "../shared/index.js";
@@ -67,18 +72,43 @@ const sign = (delivery: Delivery, key: { privateKey: KeyObject; kid: string }) =
 const tamper = (token: string) =>
   `${token.slice(0, -2)}${token[token.length - 2] === "A" ? "B" : "A"}${token.slice(-1)}`;
 
-const setTrustedKids = (clients: any, kids: readonly string[]) => {
-  clients.B.engine.relayDeliverySigningKids = kids;
-};
+const relaySignatureOf = ({
+  signature,
+  message,
+  publishedAt,
+  tag,
+  attestation,
+}: Delivery): RelayerTypes.RelaySignature => ({
+  token: signature as string,
+  message,
+  publishedAt,
+  ...(tag !== undefined && { tag }),
+  ...(typeof attestation === "string" && { attestation }),
+});
+
+const verifyReceived = (
+  { topic, relaySignature }: SessionRequest,
+  trustedKids: readonly string[],
+) =>
+  verifyRelayDeliverySignature({
+    ...(relaySignature as RelayerTypes.RelaySignature),
+    topic,
+    trustedKids,
+  });
 
 const requestAndReceive = async (clients: any, topic: string) => {
   let received: SessionRequest | undefined;
   let stored: unknown;
+  let persisted: any;
   await Promise.all([
     new Promise<void>((resolve) => {
       clients.B.once("session_request", async (payload: SessionRequest) => {
         received = payload;
         stored = clients.B.pendingRequest.get(payload.id);
+        const records: any[] =
+          (await clients.B.core.storage.getItem((clients.B.pendingRequest as any).storageKey)) ??
+          [];
+        persisted = records.find((record) => record.id === payload.id);
         await clients.B.respond({
           topic,
           response: formatJsonRpcResult(payload.id, "test response"),
@@ -89,22 +119,30 @@ const requestAndReceive = async (clients: any, topic: string) => {
     clients.A.request({ ...TEST_REQUEST_PARAMS, topic }),
   ]);
   expect(stored).to.eql(received);
+  expect(persisted).to.exist;
+  if (received?.relaySignature) {
+    expect(persisted.relaySignature).to.eql(received.relaySignature);
+  } else {
+    expect(persisted).not.toHaveProperty("relaySignature");
+  }
   return received as SessionRequest;
 };
 
 describe("Relay delivery signature", () => {
-  it("verifies a signature added to the wallet's incoming delivery", async () => {
+  it("passes through a signature added to the wallet's incoming delivery", async () => {
     const {
       clients,
       sessionA: { topic },
     } = await initTwoPairedClients({}, {}, { logger: "error" });
     let signer: ((delivery: Delivery) => string) | undefined;
+    let shape: ((delivery: Delivery) => void) | undefined;
     let delivered: Delivery | undefined;
     const relayer = clients.B.core.relayer as any;
     const onProviderPayload = relayer.onProviderPayload.bind(relayer);
     relayer.onProviderPayload = (payload: any) => {
       const data: Delivery | undefined = payload?.params?.data;
       if (data?.topic === topic) {
+        shape?.(data);
         // the unsigned case must not depend on whether the relay under test signs
         if (signer) data.signature = signer(data);
         else delete data.signature;
@@ -113,10 +151,14 @@ describe("Relay delivery signature", () => {
       return onProviderPayload(payload);
     };
 
+    const ALL_KEYS = ["token", "message", "publishedAt", "tag", "attestation"];
     const cases: {
       signer?: (delivery: Delivery) => string;
+      shape?: (delivery: Delivery) => void;
       kids: readonly string[];
-      expected?: Pick<RelayerTypes.RelaySignature, "kid" | "validation">;
+      expected?: RelayDeliverySignatureResult;
+      keys?: string[];
+      include?: Partial<RelayerTypes.RelaySignature>;
     }[] = [
       {
         signer: (delivery) => sign(delivery, KEY),
@@ -125,7 +167,7 @@ describe("Relay delivery signature", () => {
       },
       {
         signer: (delivery) => sign(delivery, KEY),
-        kids: RELAY_DELIVERY_SIGNING_KIDS,
+        kids: [],
         expected: { kid: KID, validation: "UNKNOWN" },
       },
       {
@@ -143,23 +185,57 @@ describe("Relay delivery signature", () => {
         kids: [KID],
         expected: { kid: "", validation: "INVALID" },
       },
+      {
+        signer: (delivery) => sign(delivery, KEY),
+        shape: (delivery) => {
+          delete delivery.tag;
+          delete delivery.attestation;
+        },
+        kids: [KID],
+        expected: { kid: KID, validation: "VALID" },
+        keys: ["token", "message", "publishedAt"],
+      },
+      {
+        signer: (delivery) => sign(delivery, KEY),
+        shape: (delivery) => {
+          delivery.tag = 0;
+          delivery.attestation = "";
+        },
+        kids: [KID],
+        expected: { kid: KID, validation: "VALID" },
+        include: { tag: 0, attestation: "" },
+      },
+      {
+        signer: (delivery) => {
+          const token = sign(delivery, KEY);
+          // what the SDK's JSON parser hands the engine for the signed "123n"
+          (delivery as any).attestation = BigInt(123);
+          return token;
+        },
+        shape: (delivery) => {
+          delivery.attestation = "123n";
+        },
+        kids: [KID],
+        expected: { kid: KID, validation: "INVALID" },
+        keys: ["token", "message", "publishedAt", "tag"],
+      },
       { kids: [KID] },
     ];
-    for (const { signer: nextSigner, kids, expected } of cases) {
+    for (const { signer: nextSigner, shape: nextShape, kids, expected, keys, include } of cases) {
       signer = nextSigner;
+      shape = nextShape;
       delivered = undefined;
-      setTrustedKids(clients, kids);
       const request = await requestAndReceive(clients, topic);
       if (!expected) {
         expect(request).not.toHaveProperty("relaySignature");
         continue;
       }
       expect(delivered).to.exist;
-      expect(request.relaySignature).to.eql({
-        token: delivered?.signature,
-        message: delivered?.message,
-        ...expected,
-      });
+      expect(request.relaySignature).to.have.all.keys(keys ?? ALL_KEYS);
+      if (include) expect(request.relaySignature).to.include(include);
+      expect(() => JSON.stringify(request)).not.to.throw();
+      expect(request.relaySignature).to.eql(relaySignatureOf(delivered as Delivery));
+      expect(verifyReceived(request, kids)).to.eql(expected);
     }
     await deleteClients(clients);
   });
@@ -181,7 +257,6 @@ describe("Relay delivery signature", () => {
       }
       return onProviderPayload(payload);
     };
-    setTrustedKids(clients, [KID]);
     const engine = clients.B.engine as any;
     const nextRequest = () =>
       new Promise<SessionRequest>((resolve) => clients.B.once("session_request", resolve));
@@ -189,7 +264,8 @@ describe("Relay delivery signature", () => {
     const firstReceived = nextRequest();
     const response = clients.A.request({ ...TEST_REQUEST_PARAMS, topic });
     const first = await firstReceived;
-    expect(first.relaySignature).toMatchObject({ kid: KID, validation: "VALID" });
+    expect(first.relaySignature).to.eql(relaySignatureOf(delivered as Delivery));
+    expect(verifyReceived(first, [KID])).to.eql({ kid: KID, validation: "VALID" });
 
     // state after a restart: nothing emitted, an idle empty queue, the record still stored
     signing = false;
@@ -204,6 +280,7 @@ describe("Relay delivery signature", () => {
     const replayed = await replayReceived;
     expect(replayed).to.eql(clients.B.pendingRequest.get(first.id));
     expect(replayed.relaySignature).to.eql(first.relaySignature);
+    expect(verifyReceived(replayed, [KID])).to.eql({ kid: KID, validation: "VALID" });
 
     await clients.B.respond({
       topic,
@@ -226,7 +303,6 @@ describe("Relay delivery signature", () => {
       if (signing && data?.topic === topic) data.signature = sign(data, KEY);
       return onProviderPayload(payload);
     };
-    setTrustedKids(clients, [KID]);
     const engine = clients.B.engine as any;
     const nextRequest = () =>
       new Promise<SessionRequest>((resolve) => clients.B.once("session_request", resolve));
@@ -234,7 +310,7 @@ describe("Relay delivery signature", () => {
     const firstReceived = nextRequest();
     const response = clients.A.request({ ...TEST_REQUEST_PARAMS, topic });
     const first = await firstReceived;
-    expect(first.relaySignature).toMatchObject({ kid: KID, validation: "VALID" });
+    expect(verifyReceived(first, [KID])).to.eql({ kid: KID, validation: "VALID" });
 
     signing = false;
     engine.emittedSessionRequests = new LimitedSet({ limit: 500 });
@@ -266,15 +342,14 @@ describe("Relay delivery signature", () => {
   });
 
   describe.skipIf(!process.env.TEST_SIGNING_RELAY_KID)("with a signing relay", () => {
-    it("gives VALID for the relay's own signature", async () => {
+    it("passes through the relay's own signature", async () => {
       const kid = process.env.TEST_SIGNING_RELAY_KID as string;
       const {
         clients,
         sessionA: { topic },
       } = await initTwoPairedClients({}, {}, { logger: "error" });
-      setTrustedKids(clients, [kid]);
       const request = await requestAndReceive(clients, topic);
-      expect(request.relaySignature).toMatchObject({ kid, validation: "VALID" });
+      expect(verifyReceived(request, [kid])).to.eql({ kid, validation: "VALID" });
       await deleteClients(clients);
     });
   });
