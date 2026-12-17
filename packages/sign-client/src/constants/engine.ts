@@ -156,6 +156,18 @@ export const TVF_METHODS = {
   wallet_sendCalls: {
     key: "",
   },
+  eth_signTypedData_v4: {
+    key: "",
+  },
+  eth_signTypedData_v3: {
+    key: "",
+  },
+  eth_signTypedData: {
+    key: "",
+  },
+  eth_sign: {
+    key: "",
+  },
 
   // solana
   solana_signTransaction: {

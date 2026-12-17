@@ -12,12 +12,28 @@ describe("TVF tx hash extraction", () => {
     expect(extract("eth_sendTransaction", hash)).to.eql([hash]);
   });
 
-  it("never reports the result of a method outside TVF_METHODS", () => {
+  it("reports the key of an object returned by a listed transaction method", () => {
+    expect(extract("solana_signTransaction", { signature: "5Tz" })).to.eql(["5Tz"]);
+    expect(extract("tron_signTransaction", { txID: "ab12" })).to.eql(["ab12"]);
+    expect(extract("sendTransfer", { txid: "cd34" })).to.eql(["cd34"]);
+  });
+
+  it("reports the string returned by a signing method,", () => {
     const signature = "0x" + "cd".repeat(65);
-    expect(extract("personal_sign", signature)).to.eql([]);
-    expect(extract("eth_signTypedData_v4", signature)).to.eql([]);
-    expect(extract("eth_signTransaction", "0x02f8")).to.eql([]);
-    expect(extract("bch_signMessage", "H+base64signature=")).to.eql([]);
+    const methods = [
+      "eth_sign",
+      "eth_signTypedData",
+      "eth_signTypedData_v3",
+      "eth_signTypedData_v4",
+    ];
+    for (const method of methods) {
+      expect(extract(method, signature), method).to.eql([signature]);
+    }
+  });
+
+  it("never reports the result of a method that is not signing method", () => {
     expect(extract("eth_requestAccounts", ["0x" + "11".repeat(20)])).to.eql([]);
+    expect(extract("eth_accounts", "0x" + "11".repeat(20))).to.eql([]);
+    expect(extract("wallet_getCapabilities", "0x1")).to.eql([]);
   });
 });

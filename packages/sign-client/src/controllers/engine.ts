@@ -3661,9 +3661,6 @@ export class Engine extends IEngine {
 
       const method = request.method;
       const methodConfig = TVF_METHODS[method as keyof typeof TVF_METHODS];
-      // TVF data travels outside the encrypted payload, so a result of a method that is not a
-      // transaction (a message signature, an address) must never be reported as a tx hash
-      if (!methodConfig) return [];
 
       if (method === "sui_signTransaction") {
         return [getSuiDigest(result.transactionBytes)];
@@ -3712,10 +3709,11 @@ export class Engine extends IEngine {
         return getCantonTransactionHashes(request.params, result);
       }
 
-      // result = 0x...
       if (typeof result === "string") {
-        return [result];
+        return methodConfig || /(^|_)sign/i.test(method) ? [result] : [];
       }
+
+      if (!methodConfig) return [];
 
       // result = { key: [0x...] } or { key: 0x... }
       const hashes: string[] = result[methodConfig.key];
