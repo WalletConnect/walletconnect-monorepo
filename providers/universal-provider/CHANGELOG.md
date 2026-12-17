@@ -1,5 +1,14 @@
 # @walletconnect/universal-provider
 
+## 2.27.0
+
+### Patch Changes
+
+- Updated dependencies [[`3ee86b7`](https://github.com/WalletConnect/walletconnect-monorepo/commit/3ee86b7c8bff0d8eb7f00903bc5ae7a93245dc6f), [`6a484b2`](https://github.com/WalletConnect/walletconnect-monorepo/commit/6a484b26160260db3ca16ee7773ec666bd84f180), [`e8d2cf4`](https://github.com/WalletConnect/walletconnect-monorepo/commit/e8d2cf4d59c5e5e856cdf9879ddd57966250f311), [`3d0921e`](https://github.com/WalletConnect/walletconnect-monorepo/commit/3d0921ee28e250c2a15e4dcc9cff8ba3d9a8b516)]:
+  - @walletconnect/types@2.27.0
+  - @walletconnect/sign-client@2.27.0
+  - @walletconnect/utils@2.27.0
+
 ## 2.26.2
 
 ### Patch Changes

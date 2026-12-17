@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.4
+
+### Patch Changes
+
+- [#7427](https://github.com/WalletConnect/walletconnect-monorepo/pull/7427) [`289fbb5`](https://github.com/WalletConnect/walletconnect-monorepo/commit/289fbb554f15d246426f2eef63a73012c8c4fc83) Thanks [@ignaciosantise](https://github.com/ignaciosantise)! - Fix WASM Pay module initialization in browsers without a global Buffer polyfill.
+
+- [#7415](https://github.com/WalletConnect/walletconnect-monorepo/pull/7415) [`7497bd1`](https://github.com/WalletConnect/walletconnect-monorepo/commit/7497bd1f5f1ce8342320928219387197a7e61ee1) Thanks [@ignaciosantise](https://github.com/ignaciosantise)! - Add a React Native build that leaves out the WASM provider. React Native bundles no longer load the WebAssembly binary, the wasm-bindgen glue or `brotli`, which fixes the `Failed to construct 'TextDecoder'` crash at import time on bare React Native (Hermes). Browser and Node.js keep using the WASM provider; the public API is unchanged.
+
+- Updated dependencies [[`e8d2cf4`](https://github.com/WalletConnect/walletconnect-monorepo/commit/e8d2cf4d59c5e5e856cdf9879ddd57966250f311)]:
+  - @walletconnect/utils@2.27.0
+
 ## 1.1.3
 
 ### Patch Changes

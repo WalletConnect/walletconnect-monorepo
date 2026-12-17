@@ -1,5 +1,15 @@
 # @walletconnect/types
 
+## 2.27.0
+
+### Minor Changes
+
+- [#7425](https://github.com/WalletConnect/walletconnect-monorepo/pull/7425) [`3ee86b7`](https://github.com/WalletConnect/walletconnect-monorepo/commit/3ee86b7c8bff0d8eb7f00903bc5ae7a93245dc6f) Thanks [@glethuillier](https://github.com/glethuillier)! - The relayer passes the relay's delivery `signature` and `tag` on message events when present.
+
+- [#7426](https://github.com/WalletConnect/walletconnect-monorepo/pull/7426) [`6a484b2`](https://github.com/WalletConnect/walletconnect-monorepo/commit/6a484b26160260db3ca16ee7773ec666bd84f180) Thanks [@glethuillier](https://github.com/glethuillier)! - A signed `session_request` carries the relay's delivery signature as `relaySignature` (`token`, `message`, `publishedAt`, and `tag` and `attestation` when delivered), also kept on the pending request. The SDK does not verify it: only a `VALID` result from `verifyRelayDeliverySignature`, called with relay keys the app trusts, proves one of those keys signed that delivery; `UNKNOWN`, `INVALID` and a missing `relaySignature` prove nothing. `VALID` says the relay delivered the envelope, not who wrote the request.
+
+- [#7423](https://github.com/WalletConnect/walletconnect-monorepo/pull/7423) [`e8d2cf4`](https://github.com/WalletConnect/walletconnect-monorepo/commit/e8d2cf4d59c5e5e856cdf9879ddd57966250f311) Thanks [@glethuillier](https://github.com/glethuillier)! - Added `verifyRelayDeliverySignature`, which checks the relay's signature over a delivered message against the relay keys its caller trusts and returns the key id with a result from `RELAY_DELIVERY_SIGNATURE_VALIDATION` (`VALID`, `INVALID` or `UNKNOWN`), and the `RelayerTypes.RelaySignature` type.
+
 ## 2.26.2
 
 ## 2.26.1
