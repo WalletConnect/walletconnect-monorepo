@@ -264,9 +264,16 @@ export class UniversalProvider implements IUniversalProvider {
   // ---------- Private ----------------------------------------------- //
 
   private async checkStorage() {
-    this.namespaces = (await this.getFromStore(`namespaces`)) || {};
+    const storedNamespaces: NamespaceConfig = (await this.getFromStore(`namespaces`)) || {};
+    this.namespaces = storedNamespaces;
     this.optionalNamespaces = (await this.getFromStore(`optionalNamespaces`)) || {};
-    if (this.session) this.createProviders();
+    if (this.session) {
+      if (Object.keys(storedNamespaces).length === 0) {
+        // SignClient can restore an approved session before UniversalProvider has saved its cache.
+        this.namespaces = populateNamespacesChains(this.session.namespaces) as NamespaceConfig;
+      }
+      this.createProviders();
+    }
   }
 
   private async initialize() {
