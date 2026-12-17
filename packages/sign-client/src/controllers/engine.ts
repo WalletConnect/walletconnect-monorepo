@@ -112,8 +112,6 @@ import {
   getNamespacesChains,
   getNamespacesMethods,
   getNamespacesEvents,
-  verifyRelayDeliverySignature,
-  RELAY_DELIVERY_SIGNING_KIDS,
 } from "@walletconnect/utils";
 import EventEmmiter from "events";
 import {
@@ -158,7 +156,6 @@ export class Engine extends IEngine {
   private emittedSessionRequests = new LimitedSet({ limit: 500 });
 
   private requestQueueDelay = ONE_SECOND;
-  private relayDeliverySigningKids: readonly string[] = RELAY_DELIVERY_SIGNING_KIDS;
   private expectedPairingMethodMap: Map<string, string[]> = new Map();
   // Ephemeral (in-memory) map to store recently deleted items
   private recentlyDeletedMap = new Map<
@@ -2570,17 +2567,17 @@ export class Engine extends IEngine {
           ? this.client.pendingRequest.get(id)
           : undefined;
       // an unsigned delivery keeps a stored signature only when it replays the same envelope
-      const relaySignature =
+      const relaySignature: RelayerTypes.RelaySignature | undefined =
         signature !== undefined
-          ? this.getRelaySignature({
-              id,
-              topic,
+          ? {
               token: signature,
-              message,
-              attestation,
-              publishedAt,
-              tag,
-            })
+              // a value the relay did not deliver matches no token: the verifier answers INVALID
+              message: message ?? "",
+              publishedAt: publishedAt ?? NaN,
+              ...(tag !== undefined && { tag }),
+              // the SDK's JSON parser turns an attestation such as "123n" into a BigInt: carry a string only
+              ...(typeof attestation === "string" && { attestation }),
+            }
           : stored?.relaySignature?.message === message
             ? stored?.relaySignature
             : undefined;
@@ -3401,31 +3398,6 @@ export class Engine extends IEngine {
         "Only eip155 namespace is supported for authenticated sessions. Please use .connect() for non-eip155 chains.",
       );
     }
-  };
-
-  private getRelaySignature = (params: {
-    id: number;
-    topic: string;
-    token: string;
-    message?: string;
-    attestation?: string;
-    publishedAt?: number;
-    tag?: number;
-  }): RelayerTypes.RelaySignature => {
-    const { id, topic, token, message = "", attestation, publishedAt = NaN, tag } = params;
-    const { kid, validation } = verifyRelayDeliverySignature({
-      token,
-      trustedKids: this.relayDeliverySigningKids,
-      topic,
-      message,
-      attestation,
-      publishedAt,
-      tag,
-    });
-    if (validation !== "VALID") {
-      this.client.logger.warn({ id, topic, validation }, "Relay delivery signature not verified");
-    }
-    return { token, kid, message, validation };
   };
 
   private getVerifyContext = async (params: {

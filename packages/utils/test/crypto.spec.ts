@@ -25,7 +25,7 @@ import {
   BASE64URL,
   verifyP256Jwt,
   verifyRelayDeliverySignature,
-  RELAY_DELIVERY_SIGNING_KIDS,
+  RELAY_DELIVERY_SIGNATURE_VALIDATION,
   RelayDeliverySignatureParams,
 } from "../src";
 
@@ -356,14 +356,16 @@ const verify = (overrides: Partial<RelayDeliverySignatureParams> = {}) =>
   verifyRelayDeliverySignature({ ...DELIVERY, ...overrides });
 
 describe("verifyRelayDeliverySignature", () => {
-  it("pins the production relay kid", () => {
-    expect(RELAY_DELIVERY_SIGNING_KIDS).to.eql([
-      encodeIss(
-        fromString("ff469faa970df23c23a6542765ce8dba2a907538522833b2327a153e365d138e", BASE16),
-      ),
-    ]);
+  it("names its three results", () => {
+    expect(RELAY_DELIVERY_SIGNATURE_VALIDATION).to.eql({
+      valid: "VALID",
+      invalid: "INVALID",
+      unknown: "UNKNOWN",
+    });
+    expect(Object.isFrozen(RELAY_DELIVERY_SIGNATURE_VALIDATION)).to.be.true;
   });
   it("accepts the relay golden token", () => {
+    expect(encodeIss(ed25519.getPublicKey(KEY))).to.eql(GOLDEN_KID);
     expect(verify()).to.eql({ kid: GOLDEN_KID, validation: "VALID" });
   });
   it("accepts a token without attestation and with tag 0", () => {
@@ -376,7 +378,7 @@ describe("verifyRelayDeliverySignature", () => {
     }
   });
   it("gives UNKNOWN for a kid outside the trusted list", () => {
-    expect(verify({ trustedKids: RELAY_DELIVERY_SIGNING_KIDS })).to.eql({
+    expect(verify({ trustedKids: [OTHER_KID] })).to.eql({
       kid: GOLDEN_KID,
       validation: "UNKNOWN",
     });
@@ -440,6 +442,9 @@ describe("verifyRelayDeliverySignature", () => {
     ["small order R", { token: smallOrderR() }],
     ["attestation added", { token: noAttestation }],
     ["publishedAt", { publishedAt: 124 }],
+    ["NaN publishedAt", { publishedAt: NaN }],
+    ["null publishedAt", { publishedAt: null as unknown as number }],
+    ["publishedAt absent", { publishedAt: undefined }],
     ["tag", { tag: 1001 }],
     ["tag absent", { tag: undefined }],
     ["non integer iat", { token: sign(header(), claims({ iat: 1.5 })) }],
