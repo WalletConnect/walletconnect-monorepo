@@ -1,5 +1,13 @@
 # @walletconnect/react-native-compat
 
+## 2.27.0
+
+### Patch Changes
+
+- [#7418](https://github.com/WalletConnect/walletconnect-monorepo/pull/7418) [`a0cbb53`](https://github.com/WalletConnect/walletconnect-monorepo/commit/a0cbb53085f986ec1f986e678588275299bb115f) Thanks [@ignaciosantise](https://github.com/ignaciosantise)! - iOS: resolve Yttrium (WalletConnect Pay) through Swift Package Manager on React Native 0.87 and later, at Yttrium 0.10.61. Older React Native versions keep the `YttriumWrapper` 0.10.59 pod. Set `WC_YTTRIUM_USE_COCOAPODS=1` before `pod install` to keep using the pod on 0.87 and later.
+
+- [#7413](https://github.com/WalletConnect/walletconnect-monorepo/pull/7413) [`6982679`](https://github.com/WalletConnect/walletconnect-monorepo/commit/69826798dd34e3dbd09df2f389e84ee9aaa48a71) Thanks [@o-mid](https://github.com/o-mid)! - Update react-native-url-polyfill to 4.0.0 so a mixed-case host is stored lowercase, and install it only when the runtime's URL is missing or incomplete (Expo's own URL is left in place). Add buffer as a direct dependency, since the polyfill no longer brings it in.
+
 ## 2.26.2
 
 ## 2.26.1

@@ -1,5 +1,16 @@
 # @walletconnect/utils
 
+## 2.27.0
+
+### Minor Changes
+
+- [#7423](https://github.com/WalletConnect/walletconnect-monorepo/pull/7423) [`e8d2cf4`](https://github.com/WalletConnect/walletconnect-monorepo/commit/e8d2cf4d59c5e5e856cdf9879ddd57966250f311) Thanks [@glethuillier](https://github.com/glethuillier)! - Added `verifyRelayDeliverySignature`, which checks the relay's signature over a delivered message against the relay keys its caller trusts and returns the key id with a result from `RELAY_DELIVERY_SIGNATURE_VALIDATION` (`VALID`, `INVALID` or `UNKNOWN`), and the `RelayerTypes.RelaySignature` type.
+
+### Patch Changes
+
+- Updated dependencies [[`3ee86b7`](https://github.com/WalletConnect/walletconnect-monorepo/commit/3ee86b7c8bff0d8eb7f00903bc5ae7a93245dc6f), [`6a484b2`](https://github.com/WalletConnect/walletconnect-monorepo/commit/6a484b26160260db3ca16ee7773ec666bd84f180), [`e8d2cf4`](https://github.com/WalletConnect/walletconnect-monorepo/commit/e8d2cf4d59c5e5e856cdf9879ddd57966250f311)]:
+  - @walletconnect/types@2.27.0
+
 ## 2.26.2
 
 ### Patch Changes

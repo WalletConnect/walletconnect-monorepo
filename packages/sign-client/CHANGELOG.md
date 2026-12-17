@@ -1,5 +1,20 @@
 # @walletconnect/sign-client
 
+## 2.27.0
+
+### Minor Changes
+
+- [#7426](https://github.com/WalletConnect/walletconnect-monorepo/pull/7426) [`6a484b2`](https://github.com/WalletConnect/walletconnect-monorepo/commit/6a484b26160260db3ca16ee7773ec666bd84f180) Thanks [@glethuillier](https://github.com/glethuillier)! - A signed `session_request` carries the relay's delivery signature as `relaySignature` (`token`, `message`, `publishedAt`, and `tag` and `attestation` when delivered), also kept on the pending request. The SDK does not verify it: only a `VALID` result from `verifyRelayDeliverySignature`, called with relay keys the app trusts, proves one of those keys signed that delivery; `UNKNOWN`, `INVALID` and a missing `relaySignature` prove nothing. `VALID` says the relay delivered the envelope, not who wrote the request.
+
+### Patch Changes
+
+- [#7385](https://github.com/WalletConnect/walletconnect-monorepo/pull/7385) [`3d0921e`](https://github.com/WalletConnect/walletconnect-monorepo/commit/3d0921ee28e250c2a15e4dcc9cff8ba3d9a8b516) Thanks [@mr-zwets](https://github.com/mr-zwets)! - Report TVF tx hashes only for methods in `TVF_METHODS`. A string result of any other method, such as a `personal_sign` or `eth_signTypedData_v4` signature, was published to the relay as a tx hash, outside the encrypted payload.
+
+- Updated dependencies [[`3ee86b7`](https://github.com/WalletConnect/walletconnect-monorepo/commit/3ee86b7c8bff0d8eb7f00903bc5ae7a93245dc6f), [`6a484b2`](https://github.com/WalletConnect/walletconnect-monorepo/commit/6a484b26160260db3ca16ee7773ec666bd84f180), [`e8d2cf4`](https://github.com/WalletConnect/walletconnect-monorepo/commit/e8d2cf4d59c5e5e856cdf9879ddd57966250f311)]:
+  - @walletconnect/core@2.27.0
+  - @walletconnect/types@2.27.0
+  - @walletconnect/utils@2.27.0
+
 ## 2.26.2
 
 ### Patch Changes
