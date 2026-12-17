@@ -14,10 +14,6 @@ export const BASE64 = "base64pad";
 export const BASE64URL = "base64url";
 export const UTF8 = "utf8";
 
-export const RELAY_DELIVERY_SIGNING_KIDS: readonly string[] = Object.freeze([
-  "did:key:z6MkwdkU7q6eSwhbLeZu7tpsjkUg4dAJF5qAXbq3VNhUzbz5",
-]);
-
 export const TYPE_0 = 0;
 export const TYPE_1 = 1;
 export const TYPE_2 = 2;
@@ -260,14 +256,23 @@ export function verifyP256Jwt<T>(token: string, keyData: P256KeyDataType) {
   return data.payload;
 }
 
-export interface RelayDeliverySignatureParams {
-  token: string;
-  trustedKids: readonly string[];
+export interface RelayDeliverySignatureParams extends RelayerTypes.RelaySignature {
   topic: string;
-  message: string;
-  attestation?: string;
-  publishedAt: number;
-  tag?: number;
+  trustedKids: readonly string[];
+}
+
+export const RELAY_DELIVERY_SIGNATURE_VALIDATION = Object.freeze({
+  valid: "VALID",
+  invalid: "INVALID",
+  unknown: "UNKNOWN",
+} as const);
+
+export type RelayDeliverySignatureValidation =
+  (typeof RELAY_DELIVERY_SIGNATURE_VALIDATION)[keyof typeof RELAY_DELIVERY_SIGNATURE_VALIDATION];
+
+export interface RelayDeliverySignatureResult {
+  kid: string;
+  validation: RelayDeliverySignatureValidation;
 }
 
 const BASE64URL_NOPAD = /^[A-Za-z0-9_-]+$/;
@@ -288,13 +293,13 @@ function decodeJsonObject(part: string): Record<string, unknown> {
 }
 
 /**
- * Only VALID proves the relay signed the delivery; UNKNOWN and INVALID mean not proven.
+ * Only VALID proves a key in `trustedKids` signed the delivery; UNKNOWN and INVALID mean not proven.
  * The returned kid is unauthenticated unless validation is VALID.
  * Matches the Rust verifier on relay tokens; odd JSON signed by a trusted key may be judged differently.
  */
 export function verifyRelayDeliverySignature(
   params: RelayDeliverySignatureParams,
-): Pick<RelayerTypes.RelaySignature, "kid" | "validation"> {
+): RelayDeliverySignatureResult {
   let kid = "";
   try {
     const parts = params.token.split(".");

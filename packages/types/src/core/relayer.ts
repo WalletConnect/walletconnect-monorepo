@@ -59,17 +59,25 @@ export declare namespace RelayerTypes {
     tag?: number;
   }
 
+  /**
+   * The relay's signature over one delivery, with the delivered values it covers. Not verified by the SDK, and an
+   * absent `relaySignature` proves nothing: only `VALID` from
+   * `verifyRelayDeliverySignature({ ...relaySignature, topic, trustedKids })` (`@walletconnect/utils`) proves a key
+   * the app trusts signed the delivery. Call it outside the host running the SDK when possible, with `topic` and
+   * `trustedKids` after the spread, since the object may come from an untrusted host.
+   * `trustedKids` are the did:key ids of the relay keys the app trusts: the relay serves its key in hex at
+   * `/public-key` (no CORS, so not from a browser), and `encodeIss` (`@walletconnect/relay-auth`) on the decoded
+   * key bytes gives the id.
+   */
   export interface RelaySignature {
     token: string;
-    kid: string;
+    /** the encrypted envelope, as delivered */
     message: string;
-    /**
-     * Only VALID proves the relay signed the delivery; UNKNOWN, INVALID and an absent relaySignature mean not proven.
-     * kid is unauthenticated unless validation is VALID.
-     * The SDK computes the verdict, so it is no proof against a compromised host running the SDK;
-     * verify token against message outside that host.
-     */
-    validation: "VALID" | "INVALID" | "UNKNOWN";
+    /** the relay's publish time as delivered, in Unix seconds */
+    publishedAt: number;
+    tag?: number;
+    /** the raw Verify attestation as delivered, unverified: a verifier input; the origin is in verifyContext */
+    attestation?: string;
   }
 
   export interface RpcUrlParams {
