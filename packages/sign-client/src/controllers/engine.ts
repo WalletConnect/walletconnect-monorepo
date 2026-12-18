@@ -108,6 +108,7 @@ import {
   getStellarTransactionHash,
   LimitedSet,
   getWalletSendCallsHashes,
+  getTypedDataTvfParams,
   getCantonTransactionHashes,
   getNamespacesChains,
   getNamespacesMethods,
@@ -1868,11 +1869,14 @@ export class Engine extends IEngine {
       await (global as any).Linking.openURL(redirectURL, this.client.name);
     } else {
       const method = record.request.method as JsonRpcTypes.WcMethod;
-      const opts = ENGINE_RPC_OPTS[method].res;
-
-      opts.tvf = {
-        ...tvf,
-        correlationId: id,
+      // a copy: ENGINE_RPC_OPTS is shared, and tvf written to it would be published again with
+      // the next response that has none, such as an error
+      const opts: RelayerTypes.PublishOptions = {
+        ...ENGINE_RPC_OPTS[method].res,
+        tvf: {
+          ...tvf,
+          correlationId: id,
+        },
       };
 
       if (throwOnFailedPublish) {
@@ -3603,6 +3607,9 @@ export class Engine extends IEngine {
       tvf.contractAddresses = this.isValidContractData(params.request.params)
         ? [params.request.params?.[0]?.to]
         : [];
+
+      // what was signed is reported only once the wallet has signed it
+      Object.assign(tvf, getTypedDataTvfParams(params.request, params.chainId, !!result));
     } catch (e) {
       this.client.logger.warn(e, "Error getting TVF params");
     }

@@ -97,6 +97,8 @@ export declare namespace RelayerTypes {
     rpcMethods?: string[];
     chainId?: string;
     txHashes?: string[];
+    digests?: string[];
+    authorizationNonces?: string[];
     contractAddresses?: string[];
     approvedChains?: string[];
     approvedMethods?: string[];
