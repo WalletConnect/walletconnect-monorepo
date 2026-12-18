@@ -1,8 +1,12 @@
 import { expect, describe, it } from "vitest";
-import { toString, fromString } from "uint8arrays";
+import { concat, toString, fromString } from "uint8arrays";
 import { safeJsonStringify } from "@walletconnect/safe-json";
 import * as x25519 from "@stablelib/x25519";
 import Sinon from "sinon";
+import { ed25519 } from "@noble/curves/ed25519";
+import { bytesToNumberLE, numberToBytesLE } from "@noble/curves/abstract/utils";
+import { sha512 } from "@noble/hashes/sha512";
+import { encodeIss } from "@walletconnect/relay-auth";
 
 import {
   BASE16,
@@ -20,6 +24,9 @@ import {
   generateRandomBytes32,
   BASE64URL,
   verifyP256Jwt,
+  verifyRelayDeliverySignature,
+  RELAY_DELIVERY_SIGNATURE_VALIDATION,
+  RelayDeliverySignatureParams,
 } from "../src";
 
 import { TEST_KEY_PAIRS, TEST_SHARED_KEY, TEST_HASHED_KEY, TEST_SYM_KEY } from "./shared";
@@ -310,5 +317,155 @@ describe("Crypto", () => {
         isVerified: true;
       }>(token, publicKey.publicKey),
     ).to.throw();
+  });
+});
+
+const GOLDEN =
+  "eyJhbGciOiJFZERTQSIsInR5cCI6IndjLWRlbGl2ZXJ5K2p3dCIsImtpZCI6ImRpZDprZXk6ejZNa3ZEcUdUNTRjWGVzWUd2QUJwRjFVYXBWTndqQ3FSY2FmaTRQeDZUaHY1VDNaIn0.eyJ0b3BpYyI6InRlc3RfdG9waWMiLCJtZXNzYWdlU2hhMjU2IjoiM2I3NDkxZGMwMTZhYzFhMGIyZTAyMzcyNDAyYzg2MWZhZmE0NTkyOTQwODdlN2NiZTA5ZjcwNGQ1ODJkOTMxZiIsImF0dGVzdGF0aW9uU2hhMjU2IjoiMDk2NjM0MzNjMDk5Mjc4MDlkMDMwZmZkNGM3ZWU1NDA0ZGIzMjNiZTdlMDdkZWI4NWVmYzU3OTM2YTY4NjA2NyIsInB1Ymxpc2hlZEF0IjoxMjMsInRhZyI6MTAwMCwiaWF0IjoxNzY1NDAwMDAwfQ.vmjOWJABXx7brggNDJP0fw-b1kLTIWdDRpe3NMR7oJrH5A4nbMpL2apptoWT8IGc7gLFhPPvH7emcRe5knVhAQ";
+const GOLDEN_KID = "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z";
+const KEY = new Uint8Array(32).fill(7);
+const OTHER_KEY = new Uint8Array(32).fill(8);
+const OTHER_KID = encodeIss(ed25519.getPublicKey(OTHER_KEY));
+const DELIVERY: RelayDeliverySignatureParams = {
+  token: GOLDEN,
+  trustedKids: [GOLDEN_KID],
+  topic: "test_topic",
+  message: "test_message",
+  attestation: "test_attestation",
+  publishedAt: 123,
+  tag: 1000,
+};
+
+const b64 = (json: unknown) =>
+  toString(fromString(typeof json === "string" ? json : JSON.stringify(json), "utf8"), BASE64URL);
+const header = (overrides: Record<string, unknown> = {}) =>
+  b64({ alg: "EdDSA", typ: "wc-delivery+jwt", kid: GOLDEN_KID, ...overrides });
+const claims = (overrides: Record<string, unknown> = {}) =>
+  b64({
+    topic: "test_topic",
+    messageSha256: hashMessage("test_message"),
+    attestationSha256: hashMessage("test_attestation"),
+    publishedAt: 123,
+    tag: 1000,
+    iat: 1765400000,
+    ...overrides,
+  });
+const sign = (h = header(), c = claims(), key = KEY) =>
+  `${h}.${c}.${toString(ed25519.sign(fromString(`${h}.${c}`, "utf8"), key), BASE64URL)}`;
+const verify = (overrides: Partial<RelayDeliverySignatureParams> = {}) =>
+  verifyRelayDeliverySignature({ ...DELIVERY, ...overrides });
+
+describe("verifyRelayDeliverySignature", () => {
+  it("names its three results", () => {
+    expect(RELAY_DELIVERY_SIGNATURE_VALIDATION).to.eql({
+      valid: "VALID",
+      invalid: "INVALID",
+      unknown: "UNKNOWN",
+    });
+    expect(Object.isFrozen(RELAY_DELIVERY_SIGNATURE_VALIDATION)).to.be.true;
+  });
+  it("accepts the relay golden token", () => {
+    expect(encodeIss(ed25519.getPublicKey(KEY))).to.eql(GOLDEN_KID);
+    expect(verify()).to.eql({ kid: GOLDEN_KID, validation: "VALID" });
+  });
+  it("accepts a token without attestation and with tag 0", () => {
+    for (const attestationSha256 of [undefined, null]) {
+      const token = sign(header(), claims({ attestationSha256, tag: 0 }));
+      expect(verify({ token, attestation: undefined, tag: undefined })).to.eql({
+        kid: GOLDEN_KID,
+        validation: "VALID",
+      });
+    }
+  });
+  it("gives UNKNOWN for a kid outside the trusted list", () => {
+    expect(verify({ trustedKids: [OTHER_KID] })).to.eql({
+      kid: GOLDEN_KID,
+      validation: "UNKNOWN",
+    });
+    expect(verify({ token: sign(header({ kid: OTHER_KID })) })).to.eql({
+      kid: OTHER_KID,
+      validation: "UNKNOWN",
+    });
+  });
+  it("reports an unbounded untrusted kid as empty", () => {
+    for (const kid of [`did:key:z${"a".repeat(65)}`, "not a did"]) {
+      expect(verify({ token: sign(header({ kid })) })).to.eql({ kid: "", validation: "UNKNOWN" });
+    }
+  });
+  const [h, c, s] = GOLDEN.split(".");
+  const flipped = `${s.slice(0, -2)}${s[s.length - 2] === "A" ? "B" : "A"}${s[s.length - 1]}`;
+  const truncated = toString(fromString(s, BASE64URL).slice(0, 63), BASE64URL);
+  const smallOrderR = () => {
+    const r = Uint8Array.of(1, ...new Uint8Array(31));
+    const input = fromString(`${h}.${c}`, "utf8");
+    const { pointBytes, scalar } = ed25519.utils.getExtendedPublicKey(KEY);
+    const k = bytesToNumberLE(sha512(concat([r, pointBytes, input])));
+    const sBytes = numberToBytesLE((k * scalar) % ed25519.CURVE.n, 32);
+    return `${h}.${c}.${toString(concat([r, sBytes]), BASE64URL)}`;
+  };
+  const goldenClaims = fromString(c, BASE64URL);
+  const invalidUtf8 = toString(
+    concat([fromString('{"x":"\xff",', "latin1"), goldenClaims.slice(1)]),
+    BASE64URL,
+  );
+  const noAttestation = sign(header(), claims({ attestationSha256: undefined }));
+  const loneSurrogate = (field: "message" | "attestation") => ({
+    token: sign(header(), claims({ [`${field}Sha256`]: hashMessage("\uFFFD") })),
+    [field]: "\uD800",
+  });
+  const invalid: [string, Partial<RelayDeliverySignatureParams>, string?][] = [
+    ["signature byte", { token: `${h}.${c}.${flipped}` }],
+    ["signature length", { token: `${h}.${c}.${truncated}` }],
+    ["other signing key", { token: sign(header(), claims(), OTHER_KEY) }],
+    [
+      "forged kid",
+      { token: sign(header({ kid: OTHER_KID })), trustedKids: [GOLDEN_KID, OTHER_KID] },
+      OTHER_KID,
+    ],
+    ["alg", { token: sign(header({ alg: "ES256" })) }],
+    ["typ", { token: sign(header({ typ: "JWT" })) }],
+    ["crit", { token: sign(header({ crit: ["b64"] })) }],
+    ["missing kid", { token: sign(header({ kid: undefined })) }, ""],
+    ["topic", { topic: "other_topic" }],
+    ["message", { message: "other_message" }],
+    ["non string message", { message: 1 as unknown as string }],
+    ["attestation changed", { attestation: "other_attestation" }],
+    ["attestation removed", { attestation: undefined }],
+    ["numeric attestation", { attestation: 123 as unknown as string, token: noAttestation }],
+    ["lone surrogate message", loneSurrogate("message")],
+    ["lone surrogate attestation", loneSurrogate("attestation")],
+    [
+      "lone surrogate claim escape",
+      { token: sign(header(), claims({ topic: "\uDC00" })), topic: "\uDC00" },
+    ],
+    ["invalid UTF-8 claims", { token: sign(header(), invalidUtf8) }],
+    ["small order R", { token: smallOrderR() }],
+    ["attestation added", { token: noAttestation }],
+    ["publishedAt", { publishedAt: 124 }],
+    ["NaN publishedAt", { publishedAt: NaN }],
+    ["null publishedAt", { publishedAt: null as unknown as number }],
+    ["publishedAt absent", { publishedAt: undefined }],
+    ["tag", { tag: 1001 }],
+    ["tag absent", { tag: undefined }],
+    ["non integer iat", { token: sign(header(), claims({ iat: 1.5 })) }],
+    [
+      "non integer publishedAt",
+      { token: sign(header(), claims({ publishedAt: 123.5 })), publishedAt: 123.5 },
+    ],
+    ["non integer tag", { token: sign(header(), claims({ tag: 1.5 })), tag: 1.5 }],
+    ["negative tag", { token: sign(header(), claims({ tag: -1 })), tag: -1 }],
+    ["tag above u32", { token: sign(header(), claims({ tag: 0x100000000 })), tag: 0x100000000 }],
+    ["bad alg with unbounded kid", { token: sign(header({ alg: "ES256", kid: "not a did" })) }, ""],
+    ["padded signature =", { token: `${GOLDEN}=` }, ""],
+    ["two parts", { token: `${h}.${c}` }, ""],
+    ["non JSON header", { token: sign(b64("not json")) }, ""],
+    ["array header", { token: sign(b64([])) }, ""],
+    ["null header", { token: sign(b64("null")) }, ""],
+    ["array claims", { token: sign(header(), b64([])) }],
+  ];
+  invalid.forEach(([cause, overrides, kid = GOLDEN_KID]) => {
+    it(`gives INVALID for ${cause}`, () => {
+      expect(verify(overrides)).to.eql({ kid, validation: "INVALID" });
+    });
   });
 });

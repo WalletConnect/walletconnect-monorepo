@@ -55,6 +55,10 @@ export declare namespace EngineTypes {
     transportType?: RelayerTypes.MessageEvent["transportType"];
     attestation?: string;
     encryptedId?: string;
+    message?: string;
+    publishedAt?: number;
+    tag?: number;
+    signature?: string;
   }
 
   type Hex = `0x${string}`;
@@ -398,6 +402,10 @@ export interface EnginePrivate {
     transportType?: RelayerTypes.MessageEvent["transportType"];
     attestation?: string;
     encryptedId?: string;
+    message?: string;
+    publishedAt?: number;
+    tag?: number;
+    signature?: string;
   }): Promise<void>;
 
   onSessionRequestResponse(

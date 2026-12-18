@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.3
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @walletconnect/utils@2.26.2
+
 ## 1.1.2
 
 ### Patch Changes
