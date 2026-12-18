@@ -3,12 +3,13 @@ import { keccak_256 } from "@noble/hashes/sha3";
 // @noble/curves/bls12-381 and its costly module-init precomputation (slow startup on Hermes).
 import * as Secp256k1 from "ox/Secp256k1";
 import * as Signature from "ox/Signature";
+import * as TypedData from "ox/TypedData";
 import { sha256, sha512_256 } from "@noble/hashes/sha2";
 import { blake2b } from "@noble/hashes/blake2";
 import { encode as msgpackEncode, decode as msgpackDecode } from "@msgpack/msgpack";
 import { base32, base58 } from "@scure/base";
 import { concat, toString } from "uint8arrays";
-import { AuthTypes } from "@walletconnect/types";
+import { AuthTypes, RelayerTypes } from "@walletconnect/types";
 
 import { parseChainId } from "./caip.js";
 
@@ -411,4 +412,129 @@ export function getWalletSendCallsHashes(
   }
 
   return hashes;
+}
+
+const ERC3009_PRIMARY_TYPES = ["TransferWithAuthorization", "ReceiveWithAuthorization"];
+const BYTES32_REGEX = /^0x[0-9a-fA-F]{64}$/;
+
+function findTypedData(params: unknown) {
+  const candidates = Array.isArray(params) ? params : [params];
+  for (const candidate of candidates) {
+    let typedData = candidate;
+    if (typeof typedData === "string" && typedData.trim().startsWith("{")) {
+      typedData = JSON.parse(typedData);
+    }
+    if (
+      typedData &&
+      typeof typedData === "object" &&
+      typeof typedData.primaryType === "string" &&
+      typeof typedData.types === "object" &&
+      typeof typedData.message === "object"
+    ) {
+      return typedData;
+    }
+  }
+  return undefined;
+}
+
+const ADDRESS_REGEX = /^0x[0-9a-fA-F]{40}$/;
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const TYPED_DATA_METHOD_REGEX = /signTypedData/i;
+
+export interface TypedDataIdentifiers {
+  digest?: string;
+  authorizationNonce?: string;
+  verifyingContract?: string;
+  chainId?: string;
+}
+
+/**
+ * Identifies what an `eth_signTypedData` request signs without exposing the signature:
+ * - `digest`: the EIP-712 digest of the typed data, unless `includeDigest` is false or the typed
+ *   data cannot be hashed
+ * - `authorizationNonce`: the nonce of an ERC-3009 authorization, which the token emits when
+ *   the transfer settles
+ * - `verifyingContract`: the contract of the typed data's domain
+ * - `chainId`: the chain of the typed data's domain, as a decimal string
+ * Returns `undefined` when the request carries no EIP-712 typed data.
+ * Never logs: an error can quote the typed data, which must not reach the host app's logs.
+ */
+export function getTypedDataIdentifiers(
+  params: unknown,
+  includeDigest = true,
+): TypedDataIdentifiers | undefined {
+  let typedData;
+  try {
+    typedData = findTypedData(params);
+  } catch {
+    return undefined;
+  }
+  if (!typedData) return undefined;
+
+  const identifiers: TypedDataIdentifiers = {};
+  if (includeDigest) {
+    try {
+      identifiers.digest = TypedData.getSignPayload({
+        ...typedData,
+        domain: typedData.domain ?? {},
+      });
+    } catch {
+      // typed data that cannot be hashed still has a nonce and a verifying contract
+    }
+  }
+  const nonce = typedData.message?.nonce;
+  if (
+    ERC3009_PRIMARY_TYPES.includes(typedData.primaryType) &&
+    typeof nonce === "string" &&
+    BYTES32_REGEX.test(nonce)
+  ) {
+    identifiers.authorizationNonce = nonce;
+  }
+  const verifyingContract = typedData.domain?.verifyingContract;
+  if (typeof verifyingContract === "string" && ADDRESS_REGEX.test(verifyingContract)) {
+    identifiers.verifyingContract = verifyingContract;
+  }
+  const chainId = typedData.domain?.chainId;
+  if (["string", "number", "bigint"].includes(typeof chainId)) {
+    try {
+      identifiers.chainId = BigInt(chainId).toString();
+    } catch {
+      // a chain id that is not a number is left out
+    }
+  }
+  return identifiers;
+}
+
+/**
+ * TVF params of a `signTypedData` session request, which travel outside the encrypted payload.
+ * They identify what was signed and never include the signature:
+ * - `contractAddresses`: the verifying contract, unless it is the zero address or the typed data
+ *   names another chain than the request's `chainId` (CAIP-2), where it would be misattributed
+ * - `digests` and `authorizationNonces`: only when `signed`, once the wallet has signed
+ * Returns an empty object for any other method, or without EIP-712 typed data.
+ */
+export function getTypedDataTvfParams(
+  request: { method: string; params?: unknown },
+  chainId: string,
+  signed: boolean,
+): Pick<RelayerTypes.ITVF, "contractAddresses" | "digests" | "authorizationNonces"> {
+  const tvf: ReturnType<typeof getTypedDataTvfParams> = {};
+  if (!TYPED_DATA_METHOD_REGEX.test(request.method)) return tvf;
+
+  const typedData = getTypedDataIdentifiers(request.params, signed);
+  if (!typedData) return tvf;
+
+  const { verifyingContract } = typedData;
+  const isSameChain = !typedData.chainId || typedData.chainId === chainId?.split(":")[1];
+  if (verifyingContract && isSameChain && verifyingContract !== ZERO_ADDRESS) {
+    tvf.contractAddresses = [verifyingContract];
+  }
+  if (signed && typedData.digest) {
+    tvf.digests = [typedData.digest];
+  }
+  if (signed && typedData.authorizationNonce) {
+    tvf.authorizationNonces = [typedData.authorizationNonce];
+  }
+  return tvf;
 }
