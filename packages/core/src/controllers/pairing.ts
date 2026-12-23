@@ -127,7 +127,7 @@ export class Pairing implements IPairing {
 
     const event = this.core.eventClient.createEvent({
       properties: {
-        topic: params?.uri,
+        topic: "",
         trace: [EVENT_CLIENT_PAIRING_TRACES.pairing_started],
       },
     });
@@ -136,7 +136,6 @@ export class Pairing implements IPairing {
 
     const { topic, symKey, relay, expiryTimestamp, methods } = parseUri(params.uri);
 
-    event.props.properties.topic = topic;
     event.addTrace(EVENT_CLIENT_PAIRING_TRACES.pairing_uri_validation_success);
     event.addTrace(EVENT_CLIENT_PAIRING_TRACES.pairing_uri_not_expired);
 
@@ -489,6 +488,7 @@ export class Pairing implements IPairing {
       event.setError(EVENT_CLIENT_PAIRING_ERRORS.malformed_pairing_uri);
       throw new Error(message);
     }
+    event.props.properties.topic = uri.topic;
     if (uri?.expiryTimestamp) {
       const expiration = toMiliseconds(uri?.expiryTimestamp);
       if (expiration < Date.now()) {

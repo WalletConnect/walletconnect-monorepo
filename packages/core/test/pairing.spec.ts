@@ -1,6 +1,13 @@
-import { expect, describe, it, beforeEach, afterEach } from "vitest";
-import { ICore } from "@walletconnect/types";
-import { Core, CORE_PROTOCOL, CORE_VERSION, PAIRING_EVENTS, SUBSCRIBER_EVENTS } from "../src";
+import { expect, describe, it, beforeEach, afterEach, vi } from "vitest";
+import { EventClientTypes, ICore } from "@walletconnect/types";
+import {
+  Core,
+  CORE_PROTOCOL,
+  CORE_VERSION,
+  EVENT_CLIENT_PAIRING_ERRORS,
+  PAIRING_EVENTS,
+  SUBSCRIBER_EVENTS,
+} from "../src";
 import { TEST_CORE_OPTIONS, disconnectSocket, waitForEvent } from "./shared";
 import { calcExpiry, generateRandomBytes32, parseUri, toBase64 } from "@walletconnect/utils";
 import { FIVE_MINUTES } from "@walletconnect/time";
@@ -187,6 +194,52 @@ describe("Pairing", () => {
       await waitForEvent(() => gotPing);
 
       expect(gotPing).toBe(true);
+    });
+  });
+
+  describe("event topic", () => {
+    const topic = "a".repeat(64);
+    const pairingUri = `wc:${topic}@2?relay-protocol=irn&symKey=${"b".repeat(64)}`;
+    const getEvents = () =>
+      // @ts-expect-error - accessing private properties for testing
+      Array.from(coreA.eventClient.events.values()) as EventClientTypes.Event[];
+
+    it("uses the parsed topic for a valid uri", async () => {
+      vi.spyOn(coreA.relayer, "confirmOnlineStateOrThrow").mockResolvedValue();
+      vi.spyOn(coreA.relayer, "subscribe").mockResolvedValue("id");
+      await coreA.pairing.pair({ uri: pairingUri });
+
+      const events = getEvents();
+      expect(events.length).toBe(1);
+      expect(events[0].props.properties.topic).toBe(topic);
+      expect(JSON.stringify(events)).not.toContain(pairingUri);
+    });
+
+    it("uses the parsed topic for an expired uri", async () => {
+      const uri = `${pairingUri}&expiryTimestamp=1`;
+      await expect(coreA.pairing.pair({ uri })).rejects.toThrowError("URI has expired");
+
+      const events = getEvents();
+      expect(events.length).toBe(1);
+      expect(events[0].props.type).toBe(EVENT_CLIENT_PAIRING_ERRORS.pairing_expired);
+      expect(events[0].props.properties.topic).toBe(topic);
+      expect(JSON.stringify(events)).not.toContain(pairingUri);
+    });
+
+    it.each([
+      ["missing relay protocol", `wc:${topic}@2?symKey=${"b".repeat(64)}`],
+      ["missing key", `wc:${topic}@2?relay-protocol=irn`],
+      ["not a uri", "not a uri"],
+      ["undefined", undefined],
+    ])("leaves the topic empty for a malformed uri: %s", async (_, uri) => {
+      await expect(coreA.pairing.pair({ uri: uri as string })).rejects.toThrowError(
+        "Missing or invalid",
+      );
+
+      const events = getEvents();
+      expect(events.length).toBe(1);
+      expect(events[0].props.type).toBe(EVENT_CLIENT_PAIRING_ERRORS.malformed_pairing_uri);
+      expect(events[0].props.properties.topic).toBe("");
     });
   });
 
